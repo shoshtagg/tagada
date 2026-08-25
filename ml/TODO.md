@@ -142,6 +142,14 @@ kept). Variants: `v-5d764fc03f13` (full candidate), `v-e5e13846d18a` (TP only).
       rating from pre-registered benches) and `src/tuning/dashboard.py` ->
       `data/dashboard.html`. `v001-tp80-hpt05-rel3` confirmed at +0.553
       [+0.258, +0.843]; `v002-tp80` piloted. Nothing ships.
+- [ ] **Needs fights, in order** (all tooling exists, nothing run since the
+      review): (a) `bench screen --roster data/ladder_20260825.json --pool solo
+      --pairs 60 --seeds 30 --keep 25` — a held-out panel with enough
+      matchups for the rule; (b) pre-registered benches of v001, v002, v003,
+      v004 on it (attribution + rule); (c) one-sided tight dice around v001
+      (`perturb collect --base v001-tp80-hpt05-rel3 --one-sided --log-range
+      0.336`, roster builds only) then `fit --by own`; (d) smoke-test the
+      one-sided probe copy with one fight first — patched but never played.
 - [ ] **Second round of dice** centred on the candidate, on the ladder panel:
       the TP response is a straight slope up to x3, so the optimum is not
       located yet; HPTIME and RELSHIELD likewise. `perturb collect` needs a
