@@ -109,6 +109,13 @@ fit, `--curvature` for peaks), `bench` (`screen` a panel by discordance
 against the randomised copy, `run` a candidate on it), `roster`, `replay`.
 `src/localfight/batch.py` runs the generator.
 
+Panels: `src/tuning/ladder.py` -> `data/ladder_20260825.json` (top 500 active
+solo leeks, top 100 farmer squads, top 50 compositions — 29 read from a real
+fight, 21 flagged fallback; 621 distinct builds, playable offline) with
+`data/ladder_report_20260825.md`. The ladder is 56–62% strength, tanks on
+half the strength builds; team compositions are 52% mixed-type. Next dice
+round runs on these, not on the garden roster.
+
 Datasets: `data/perturb_20260825.csv` (6,000 fights, 12,000 factor rows),
 `data/panel_20260825.json` (screened panel: 40 matchups x 10 seeds, top 10
 kept). Variants: `v-5d764fc03f13` (full candidate), `v-e5e13846d18a` (TP only).
@@ -119,10 +126,13 @@ kept). Variants: `v-5d764fc03f13` (full candidate), `v-e5e13846d18a` (TP only).
       TP 40 -> 80, HPTIME 1.0 -> 0.5, RELSHIELD 6.0 -> 3.0. Confirmed on the
       screened solo panel only (8 of 10 matchups lean its way, 2 against).
       Farmer/team fights and bosses untested.
-- [ ] **Second round of dice** centred on the candidate: the TP response is a
-      straight slope up to x3, so the optimum is not located yet; HPTIME and
-      RELSHIELD likewise. Rerun `perturb collect` from the candidate tree
-      (`materialize` the candidate, then patch) and refit.
+- [ ] **Second round of dice** centred on the candidate, on the ladder panel:
+      the TP response is a straight slope up to x3, so the optimum is not
+      located yet; HPTIME and RELSHIELD likewise. `perturb collect` needs a
+      `--panel` option reading `ladder.json` builds (solo panel first), then
+      farmer (4v4) and team (6v6) formats with per-team factor aggregation.
+      TP's effect is concentrated in magic builds (interaction −0.136 with own
+      type): consider a per-archetype row before shipping TP 80 to the Daltons.
 - [ ] **Other rows and scalars**: same method for the bulb rows, the danger
       weights (`W_DANGER_*`) and `KILL_VALUE`, which the leek row cannot see.
       `probes.PERTURB_BLOCK` scales one map; scalars need a second block.
@@ -191,6 +201,10 @@ stats/ML). The old `/i/`, `/ii/`, `/iii/` redirect.
       (TP up, HPTIME/RELSHIELD/AGI down, KILL at its peak), pilot -> power ->
       confirmatory bench (108–62, p = 0.001), winner's curse on the screen.
 - [x] `/state/` now points at lesson 6 instead of a delta dump.
+- [x] **7 · What the top of the ladder plays** (`/ladder/`): the three
+      panels (top 500 solo, top 100 farmer squads, top 50 compositions),
+      sampling frame, classification traps (wisdom), medians on bimodal
+      stats, prevalence vs co-occurrence, squads as the unit.
 - [ ] Lesson 2 is twice the length of the others; trim if the format settles.
 
 ## 4. Closed decisions
