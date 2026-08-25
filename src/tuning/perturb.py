@@ -40,6 +40,10 @@ from src.tuning.texel import _roster_jobs, _dummies
 from src.tuning.probes import perturb_ai
 
 PROBE_TAG = "TXP|"
+# The probe's own default (src/tuning/probes.py, PERTURB_LOG_RANGE): ln 3, so
+# the factors land in [1/3, 3]. Recorded with the corpus, because a fit is only
+# readable next to how hard the dice were rolled.
+DEFAULT_LOG_RANGE = 1.0986
 
 FACTORS = ["HP", "HPTIME", "HPMAX", "ABSSHIELD", "RELSHIELD", "DMGRETURN", "STR", "MGC", "RST",
            "WSD", "AGI", "SNC", "TP", "MP", "PWR", "DEBUFF", "ANTIDOTE", "KILL"]
@@ -82,7 +86,8 @@ def parse_probe_lines(result: dict) -> list[dict]:
 
 
 def collect(roster: Path, fights: int, first_seed: int, turns: int, jobs: int | None, out: Path,
-            rng_seed: int = 0, log_range: float | None = None) -> int:
+            rng_seed: int = 0, log_range: float | None = None, base: str = "reference",
+            record: bool = True, notes: str = "") -> int:
     ai = probe_ai(log_range)
     print(f"probe AI: {ai}", file=sys.stderr)
     jobs_list = _roster_jobs(roster, fights, first_seed, turns, ai, rng_seed)
@@ -107,6 +112,14 @@ def collect(roster: Path, fights: int, first_seed: int, turns: int, jobs: int | 
     print(f"{n_rows} rows -> {out}" + (f" ({failed} fights failed)" if failed else ""), file=sys.stderr)
     if n_rows == 0:
         raise TagadAIError("no probe lines came back; run one fight of the variant with --logs")
+    if record:
+        from src.tuning import ledger as L
+
+        rec = L.append_record("corpus", {"kind": "perturb", "base": base, "roster": str(roster),
+                                         "fights": len(jobs_list) - failed, "rows": n_rows,
+                                         "factor_range": log_range if log_range is not None else DEFAULT_LOG_RANGE,
+                                         "path": str(out), "notes": notes})
+        print(f"ledger corpus {rec['id']}", file=sys.stderr)
     return n_rows
 
 
@@ -255,6 +268,9 @@ def main() -> int:
     c.add_argument("--csv", type=Path, default=Path("data/perturb.csv"))
     c.add_argument("--rng-seed", type=int, default=0)
     c.add_argument("--log-range", type=float, default=None, help="override PERTURB_LOG_RANGE (default ln 3)")
+    c.add_argument("--base", default="reference", help="ledger version the dice are centred on")
+    c.add_argument("--no-record", action="store_true", help="do not append a ledger corpus record")
+    c.add_argument("--notes", default="")
     f = sub.add_parser("fit", help="regress the outcome on the log factors")
     f.add_argument("--csv", type=Path, default=Path("data/perturb.csv"))
     f.add_argument("--l2", type=float, default=1e-4)
@@ -262,13 +278,28 @@ def main() -> int:
     f.add_argument("--boot", type=int, default=200)
     f.add_argument("--curvature", action="store_true", help="add ln(f)^2 terms; reports where each coefficient peaks")
     f.add_argument("--json", action="store_true")
+    f.add_argument("--base", default="reference", help="ledger version the corpus was collected around")
+    f.add_argument("--no-record", action="store_true", help="do not append a ledger fit record")
+    f.add_argument("--notes", default="")
     args = ap.parse_args()
     try:
         if args.cmd == "collect":
             collect(args.roster, args.fights, args.first_seed, args.turns, args.jobs, args.csv,
-                    args.rng_seed, args.log_range)
+                    args.rng_seed, args.log_range, args.base, not args.no_record, args.notes)
         else:
             res = fit(args.csv, args.l2, args.fe, args.boot, curvature=args.curvature)
+            if not args.no_record:
+                from src.tuning import ledger as L
+
+                # The peak is stored, not left to be recomputed: -beta/(2 gamma)
+                # only means anything when both come from this same fit.
+                peak = ({n: math.exp(-res.beta[n] / (2 * g)) for n, g in res.gamma.items()
+                         if g < 0 and res.gamma_ci[n][1] < 0} if res.gamma else None)
+                rec = L.append_record("fit", {"kind": "perturb", "corpus": str(args.csv), "base": args.base,
+                                              "n_fights": res.n_fights, "beta": res.beta, "ci": res.ci,
+                                              "gamma": res.gamma, "gamma_ci": res.gamma_ci, "peak": peak,
+                                              "fixed_effects": args.fe, "notes": args.notes})
+                print(f"ledger fit {rec['id']}", file=sys.stderr)
             if args.json:
                 print(json.dumps({"beta": res.beta, "ci": res.ci, "gamma": res.gamma, "gamma_ci": res.gamma_ci,
                                   "fights": res.n_fights, "draws": res.draws,

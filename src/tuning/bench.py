@@ -32,6 +32,7 @@ from src.common.errors import TagadAIError
 from src.localfight.batch import GeneratorPool
 from src.tools.aibench import Fight, binom_exact_two_sided, measure
 from src.tools.localfight import build_scenario, link_ai_tree
+from src.tuning import ledger as L
 from src.tuning import roster as R
 from src.tuning.perturb import probe_ai
 
@@ -82,7 +83,8 @@ def _pairs(jobs, fights) -> dict[int, list[str]]:
 
 
 def screen(roster_path: Path, pairs: int, seeds: int, first_seed: int, turns: int, jobs: int | None,
-           out: Path, rng_seed: int, log_range: float | None, keep: int) -> None:
+           out: Path, rng_seed: int, log_range: float | None, keep: int, record: bool = True,
+           notes: str = "") -> None:
     roster = R.load(roster_path)
     rng = random.Random(rng_seed)
     matchups = [tuple(rng.sample(roster["leeks"], 2)) for _ in range(pairs)]
@@ -114,10 +116,17 @@ def screen(roster_path: Path, pairs: int, seeds: int, first_seed: int, turns: in
     out.write_text(json.dumps({"roster": str(roster_path), "screen": {"seeds": seeds, "first_seed": first_seed,
                                "noisy_ai": noisy}, "matchups": kept, "all": rows}, indent=1))
     print(f"-> {out}", file=sys.stderr)
+    if record:
+        rec = L.append_record("panel", {"path": str(out), "roster": str(roster_path),
+                                        "screen": {"seeds": seeds, "first_seed": first_seed, "noisy_ai": noisy,
+                                                   "screened": len(rows), "kept": len(kept)},
+                                        "matchups": kept, "fights": len(js), "notes": notes})
+        print(f"ledger panel {rec['id']}", file=sys.stderr)
 
 
 def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, turns: int,
-        jobs: int | None, alpha: float) -> dict:
+        jobs: int | None, alpha: float, version_a: str | None = None, version_b: str | None = None,
+        preregistered: bool = False, record: bool = True, notes: str = "") -> dict:
     panel = json.loads(panel_path.read_text())
     roster = R.load(Path(panel["roster"]))
     by_id = {b["id"]: b for b in roster["leeks"]}
@@ -132,12 +141,28 @@ def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, tur
     n = sum(len(v) for v in verdicts.values())
     p = binom_exact_two_sided(sa, sb)
     print(f"{'matchup':58s} {'pairs':>5s} {'A':>3s} {'B':>3s} split")
+    per_matchup = []
     for m, (ba, bb) in enumerate(matchups):
         v = verdicts.get(m, [])
         print(f"{_label(ba) + ' vs ' + _label(bb):58s} {len(v):5d} {v.count('sweep_A'):3d} {v.count('sweep_B'):3d} {v.count('split'):5d}")
+        per_matchup.append({"a_build": _label(ba), "b_build": _label(bb), "pairs": len(v),
+                            "sweep_a": v.count("sweep_A"), "sweep_b": v.count("sweep_B"),
+                            "split": v.count("split")})
     verdict = ("A better" if sa > sb else "B better") if p < alpha else "no difference shown"
     print(f"pairs {n}  sweeps A {sa}  sweeps B {sb}  split {n - sa - sb}  p = {p:.3f}  -> {verdict}")
-    return {"pairs": n, "sweep_A": sa, "sweep_B": sb, "p": p, "verdict": verdict}
+    out = {"pairs": n, "sweep_A": sa, "sweep_B": sb, "p": p, "verdict": verdict}
+    if record:
+        rec = L.append_record("bench", {
+            "a": version_a or L.version_of_ai(ai_a) or ai_a,
+            "b": version_b or L.version_of_ai(ai_b) or ai_b,
+            "panel": str(panel_path), "seeds": {"first": first_seed, "count": seeds},
+            "preregistered": bool(preregistered), "per_matchup": per_matchup,
+            "totals": {"pairs": n, "sweep_a": sa, "sweep_b": sb, "split": n - sa - sb, "p": p},
+            "fights": len(js), "notes": notes})
+        out["record"] = rec["id"]
+        print(f"ledger bench {rec['id']}"
+              + ("" if preregistered else " (exploratory: not rated)"), file=sys.stderr)
+    return out
 
 
 def main() -> int:
@@ -154,22 +179,36 @@ def main() -> int:
     s.add_argument("--rng-seed", type=int, default=0)
     s.add_argument("--log-range", type=float, default=None)
     s.add_argument("--keep", type=int, default=10, help="matchups to keep in the panel")
+    s.add_argument("--no-record", action="store_true", help="do not append a ledger panel record")
+    s.add_argument("--notes", default="")
     r = sub.add_parser("run", help="candidate A vs baseline B on a screened panel")
     r.add_argument("--panel", type=Path, default=Path("data/panel.json"))
-    r.add_argument("--ai-a", required=True)
-    r.add_argument("--ai-b", default=CURRENT_AI)
+    r.add_argument("--ai-a", required=True, help="AI path, or a version name registered in the ledger")
+    r.add_argument("--ai-b", default=CURRENT_AI, help="AI path or version name (default: the reference)")
     r.add_argument("--seeds", type=int, default=30)
     r.add_argument("--first-seed", type=int, default=20001, help="disjoint from the screen's seeds")
     r.add_argument("--turns", type=int, default=64)
     r.add_argument("--jobs", type=int, default=None)
     r.add_argument("--alpha", type=float, default=0.05)
+    r.add_argument("--version-a", default=None, help="ledger name for A (inferred from --ai-a otherwise)")
+    r.add_argument("--version-b", default=None)
+    r.add_argument("--preregistered", action="store_true",
+                   help="the sample size was fixed before the data was seen; only these benches are rated")
+    r.add_argument("--no-record", action="store_true", help="do not append a ledger bench record")
+    r.add_argument("--notes", default="")
     args = ap.parse_args()
     try:
         if args.cmd == "screen":
             screen(args.roster, args.pairs, args.seeds, args.first_seed, args.turns, args.jobs, args.out,
-                   args.rng_seed, args.log_range, args.keep)
+                   args.rng_seed, args.log_range, args.keep, not args.no_record, args.notes)
         else:
-            run(args.panel, args.ai_a, args.ai_b, args.seeds, args.first_seed, args.turns, args.jobs, args.alpha)
+            # A version name is materialised here, so --ai-a v001-... is the same
+            # run as --ai-a .cache/variants/v-.../main, recorded under its name.
+            ai_a, va = L.resolve_ai(args.ai_a)
+            ai_b, vb = L.resolve_ai(args.ai_b)
+            run(args.panel, ai_a, ai_b, args.seeds, args.first_seed, args.turns, args.jobs, args.alpha,
+                args.version_a or va, args.version_b or vb, args.preregistered,
+                not args.no_record, args.notes)
     except TagadAIError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
