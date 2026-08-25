@@ -45,6 +45,12 @@ from src.tuning.perturb import FACTORS, HAND_TUNED
 
 ROW = "ENTITY_LEEK"          # the coefficient row the dice have covered so far
 
+# The page targets a 1920x1080 screen: ~1780px of content, so the interval axes
+# get room to be read as rulers rather than as thumbnails.
+CI_W = 300                   # leaderboard "90% interval vs reference" column
+BETA_W = 280                 # coefficients "effect size" column
+CHART_W = 860                # one timeline chart, two of them side by side
+
 # One calm dark palette. Hue carries meaning and nothing else does: teal is
 # "better / confirmed", red is "worse / needs attention", blue is "interactive",
 # everything structural is a neutral slate.
@@ -109,6 +115,15 @@ def _status_pill(name: str, version: Mapping[str, Any]) -> str:
 
 def _howto(text: str) -> str:
     return f'<div class="howto"><span class="howto-k">How to read</span><span>{text}</span></div>'
+
+
+def _head(howto: str, aside: str = "") -> str:
+    """The band every tab opens with: the note on the left, its furniture on the
+    right. On a wide screen that is one row instead of three stacked ones, which
+    is what keeps the leaderboard table above the fold at 1080."""
+    if not aside:
+        return f'<div class="viewhead solo">{howto}</div>'
+    return f'<div class="viewhead">{howto}<div class="aside">{aside}</div></div>'
 
 
 def _legend(items: Sequence[tuple[str, str]]) -> str:
@@ -183,12 +198,16 @@ def _axis_svg(scale: float, width: int = 210, height: int = 20, unit: str = "") 
     parts = [f'<svg class="axis-svg" width="{width}" height="{height}" viewBox="0 0 {width} {height}" '
              f'aria-hidden="true">',
              f'<line x1="{pad}" y1="{height - 3}" x2="{width - pad}" y2="{height - 3}" stroke="{LINE}"/>']
-    for v, label, strong in ((-scale, f"{-scale:.1f}", False), (0.0, "0", True), (scale, f"+{scale:.1f}", False)):
+    # The end labels are anchored inwards, not centred on their tick: a centred
+    # one hangs half its width outside the viewBox and is clipped the moment the
+    # SVG is scaled down or the label grows.
+    for v, label, strong, anchor in ((-scale, f"{-scale:.1f}", False, "start"), (0.0, "0", True, "middle"),
+                                     (scale, f"+{scale:.1f}", False, "end")):
         tick = MUTED if strong else LINE
         fill = f' fill="{MUTED}"' if strong else ""
         parts.append(f'<line x1="{x(v):.1f}" y1="{height - 7}" x2="{x(v):.1f}" y2="{height - 3}" '
                      f'stroke="{tick}"/>')
-        parts.append(f'<text class="axis" x="{x(v):.1f}" y="{height - 10}" text-anchor="middle"'
+        parts.append(f'<text class="axis" x="{x(v):.1f}" y="{height - 10}" text-anchor="{anchor}"'
                      f'{fill}>{_esc(label)}</text>')
     parts.append("</svg>")
     tail = f'<span class="axis-unit">{_esc(unit)}</span>' if unit else ""
@@ -239,9 +258,9 @@ def _stacked_meter(parts: Sequence[tuple[int, str]], width: int = 148, height: i
 def _verdict(best: L.Rating | None, versions: Mapping[str, dict]) -> str:
     """The one sentence the page exists to say."""
     if best is None:
-        return (f'<div class="hero" style="border-left-color:{MUTED}">'
+        return (f'<div class="hero" style="border-left-color:{MUTED}"><div>'
                 f'<b>Nothing is rated yet.</b> No pre-registered bench has been recorded, so no version '
-                f'can be placed against the reference.</div>')
+                f'can be placed against the reference.</div></div>')
     lo, hi = best.ci
     if lo > 0:
         color, verb = GOOD, "is ahead of the reference"
@@ -254,11 +273,11 @@ def _verdict(best: L.Rating | None, versions: Mapping[str, dict]) -> str:
         tail = "the interval straddles zero: more discordant pairs are needed to call it."
     status = versions.get(best.version, {}).get("status", "")
     status_bit = f" It is marked <b>{_esc(status)}</b>." if status else ""
-    return (f'<div class="hero" style="border-left-color:{color}">'
+    return (f'<div class="hero" style="border-left-color:{color}"><div>'
             f'<b>{_esc(best.version)}</b> {verb} by '
             f'<b class="num" style="color:{color}">{_num(best.rating, 3, sign=True)}</b> log-odds '
             f'<span class="num">[{_num(lo, 3, sign=True)}, {_num(hi, 3, sign=True)}]</span> over '
-            f'<b>{best.n_discordant}</b> discordant pairs &mdash; {tail}{status_bit}</div>')
+            f'<b>{best.n_discordant}</b> discordant pairs &mdash; {tail}{status_bit}</div></div>')
 
 
 def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
@@ -288,7 +307,7 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
                         f'{_num(r.ci[1], 3, sign=True)}]</div>')
             rating_cell = (f'<b class="num" style="color:{MUTED if is_ref else TEXT}">'
                            f'{_num(r.rating, 3, sign=True)}</b>{interval}')
-            bar = _interval_svg(r.rating, r.ci[0], r.ci[1], scale, muted=is_ref)
+            bar = _interval_svg(r.rating, r.ci[0], r.ci[1], scale, CI_W, muted=is_ref)
             pairs = f'<span class="num">{r.n_discordant}</span>'
             sort_v = f"{r.rating}"
         else:
@@ -307,17 +326,22 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
             f'<td>{_na("not instrumented")}</td>'
             f'<td class="diff">{_diff_text(v.get("overrides") or {})}</td>'
             "</tr>")
-    return f"""
-{_howto('The <b>rating</b> is the log-odds that a version sweeps a discordant seed pair against the '
+    howto = _howto(
+        'The <b>rating</b> is the log-odds that a version sweeps a discordant seed pair against the '
         'reference: <b>0 means indistinguishable</b>, positive means better. A version is only rated '
         'from <b>pre-registered</b> benches &mdash; benches whose size was fixed before the data was '
-        'seen. Exploratory benches are listed everywhere else but never feed a rating.')}
-{_legend([("interval clears zero (better)", GOOD), ("interval straddles zero (undecided)", SLATE),
-          ("interval below zero (worse)", BAD)])}
-<div class="tw"><table class="grid sortable">
+        'seen. Exploratory benches are listed everywhere else but never feed a rating.')
+    legend = _legend([("interval clears zero (better)", GOOD),
+                      ("interval straddles zero (undecided)", SLATE),
+                      ("interval below zero (worse)", BAD)])
+    return f"""
+{_head(howto, f'<div class="aside-k">Interval colour</div>{legend}')}
+<div class="tw"><table class="grid sortable lb">
+<colgroup><col class="c-name"><col class="c-status"><col class="c-rating"><col class="c-ci">
+<col class="c-pairs"><col class="c-ids"><col class="c-health"><col></colgroup>
 <thead><tr>
   <th>version</th><th>status</th><th class="num">rating</th>
-  <th class="axis-th" data-nosort>90% interval vs reference{_axis_svg(scale)}</th>
+  <th class="axis-th" data-nosort>90% interval vs reference{_axis_svg(scale, width=CI_W)}</th>
   <th class="num">discordant pairs</th><th data-nosort>benches</th><th data-nosort>health</th>
   <th data-nosort>diff vs reference</th>
 </tr></thead>
@@ -398,7 +422,7 @@ def _coefficients(versions: Mapping[str, dict], fits: Sequence[dict]) -> str:
             sort_v = f"{b}"
             beta_num = (f'<b class="num">{_num(b, 3, sign=True)}</b> '
                         f'<span class="sub num">[{_num(lo, 3, sign=True)}, {_num(hi, 3, sign=True)}]</span>')
-            beta_bar = _interval_svg(b, lo, hi, bscale, width=170, color=STATE_COLORS[state])
+            beta_bar = _interval_svg(b, lo, hi, bscale, width=BETA_W, color=STATE_COLORS[state])
             g = (fit.get("gamma") or {}).get(name)
             gci = (fit.get("gamma_ci") or {}).get(name)
             if g is not None and gci is not None:
@@ -427,13 +451,13 @@ def _coefficients(versions: Mapping[str, dict], fits: Sequence[dict]) -> str:
     share = known / len(names) if names else 0.0
     head_versions = "".join(f'<th class="num nocaps">{_esc(v)}</th>' for v in ordered)
     fit_ids = " ".join(_rid(i) for i in dict.fromkeys(f["id"] for f in latest.values()))
-    return f"""
-{_howto('One row per constant that a version overrides or a fit covers. <b>&beta;</b> is the logit per '
+    howto = _howto(
+        'One row per constant that a version overrides or a fit covers. <b>&beta;</b> is the logit per '
         'unit ln(factor), own minus enemy: positive means raising the constant wins more. The state '
         'column is how much is settled &mdash; <b>flat</b> means the interval still straddles zero, '
         '<b>direction known</b> means it does not, <b>optimum located</b> means the curvature is '
-        'negative and a peak sits inside the range that was rolled.')}
-<div class="kpis compact">
+        'negative and a peak sits inside the range that was rolled.')
+    tiles = f"""<div class="kpis quad">
   <div class="kpi"><div class="k-label">covered by a fit</div>
     <div class="k-value">{share:.0%}</div><div class="k-sub">{known} of {len(names)} constants</div>
     <div class="k-art">{_stacked_meter([(counts[s], STATE_COLORS[s]) for s in STATE_ORDER], width=170)}</div></div>
@@ -447,12 +471,14 @@ def _coefficients(versions: Mapping[str, dict], fits: Sequence[dict]) -> str:
     <div class="k-value" style="color:{SLATE}">{counts['flat']}</div>
     <div class="k-sub">no effect resolved yet</div></div>
 </div>
-{_legend([(f"{s} ({counts[s]})", STATE_COLORS[s]) for s in STATE_ORDER])}
-<div class="tw"><table class="grid sortable">
+{_legend([(f"{s} ({counts[s]})", STATE_COLORS[s]) for s in STATE_ORDER])}"""
+    return f"""
+{_head(howto, tiles)}
+<div class="tw"><table class="grid sortable coef">
 <thead><tr>
   <th>coefficient</th><th class="num">reference</th>{head_versions}
   <th class="num">latest fit <span class="nocaps">&beta;</span> <span class="nocaps">[90%]</span></th>
-  <th class="axis-th" data-nosort>effect size{_axis_svg(bscale, width=170)}</th>
+  <th class="axis-th" data-nosort>effect size{_axis_svg(bscale, width=BETA_W)}</th>
   <th class="num" data-nosort>curvature <span class="nocaps">&gamma;</span></th><th data-nosort>state</th>
 </tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div>
@@ -474,9 +500,9 @@ def _bench_matrix(benches: Sequence[dict]) -> str:
     head = "".join(f'<th class="nocaps">{_esc(v)}</th>' for v in seen)
     # A fixed geometry: without an explicit width the browser falls back to the
     # automatic algorithm and spreads three cells over the whole page.
-    m_width = 190 + 264 * len(seen)
-    cols = ('<colgroup><col style="width:190px">'
-            + '<col style="width:264px">' * len(seen) + "</colgroup>")
+    m_width = 210 + 320 * len(seen)
+    cols = ('<colgroup><col style="width:210px">'
+            + '<col style="width:320px">' * len(seen) + "</colgroup>")
     rows = []
     for a in seen:
         tds = []
@@ -548,14 +574,32 @@ def _bench_matrix(benches: Sequence[dict]) -> str:
     <th class="num">discordance</th></tr></thead><tbody>{per}</tbody></table></div>
   </details>
 </div>""")
-    return f"""
-{_howto('Rows are <b>A</b>, the candidate; columns are <b>B</b>, the baseline. A cell reads '
+    prereg = sum(1 for b in benches if b.get("preregistered"))
+    pairs = sum(b["totals"]["pairs"] for b in benches)
+    disc = sum(b["totals"]["sweep_a"] + b["totals"]["sweep_b"] for b in benches)
+    howto = _howto(
+        'Rows are <b>A</b>, the candidate; columns are <b>B</b>, the baseline. A cell reads '
         '<b>sweeps A&ndash;B</b> over the <b>discordant pairs</b> &mdash; the seed pairs where the two '
         'seats disagreed, which are the only pairs that carry evidence; pairs both seats split were '
-        'decided by the seat, not by the weights. <b>p</b> is the exact binomial test on those sweeps.')}
+        'decided by the seat, not by the weights. <b>p</b> is the exact binomial test on those sweeps.')
+    aside = f"""<div class="aside-k">Cell colour</div>
 {_legend([("A ahead, p < 0.05", GOOD), ("not separated", SLATE), ("B ahead, p < 0.05", BAD)])}
-<div class="tw fit"><table class="grid matrix" style="width:{m_width}px">{cols}
-<thead><tr><th class="corner">A \\ B</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>
+<div class="aside-k">The matrix at a glance</div>
+<div class="factlist">
+  <div><span class="k">benches</span><b class="num">{len(benches)}</b>
+    <span class="sub">{prereg} pre-registered, {len(benches) - prereg} exploratory</span></div>
+  <div><span class="k">pairs played</span><b class="num">{pairs:,}</b>
+    <span class="sub">seed pairs across every cell</span></div>
+  <div><span class="k">discordant</span><b class="num">{disc:,}</b>
+    <span class="sub">the pairs that carry the evidence</span></div>
+</div>"""
+    return f"""
+{_head(howto)}
+<div class="split">
+  <div class="tw fit"><table class="grid matrix" style="width:{m_width}px">{cols}
+  <thead><tr><th class="corner">A \\ B</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>
+  <div class="aside boxed">{aside}</div>
+</div>
 <h3>Every bench <span class="h3-sub">{len(benches)} records</span></h3>{''.join(details)}
 """
 
@@ -586,11 +630,14 @@ def _lineage(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating]) -> s
         born_html = _rid(born) if born.startswith(("b-", "f-", "c-", "p-")) else _esc(born)
         notes = _esc(v.get("notes") or "")
         out = [f"""<div class="node" style="border-left-color:{color}">
-  <div class="node-head"><b class="node-name">{_esc(name)}</b>
-    {_status_pill(name, v)} {rating}
-    <span class="rec-when">{_esc(v.get('date', ''))}</span></div>
-  <div class="node-diff">{_diff_text(v.get('overrides') or {})}</div>
-  <div class="rec-note">born from {born_html}{(' &mdash; ' + notes) if notes else ''}</div>
+  <div class="node-main">
+    <div class="node-head"><b class="node-name">{_esc(name)}</b>
+      {_status_pill(name, v)} {rating}
+      <span class="rec-when">{_esc(v.get('date', ''))}</span></div>
+    <div class="rec-note">born from {born_html}{(' &mdash; ' + notes) if notes else ''}</div>
+  </div>
+  <div class="node-diff"><div class="aside-k">diff vs reference</div>
+    {_diff_text(v.get('overrides') or {})}</div>
 </div>"""]
         kids = sorted(children.get(name, []))
         if kids:
@@ -600,11 +647,14 @@ def _lineage(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating]) -> s
     orphans = [n for n, v in versions.items()
                if n != L.REFERENCE and (v.get("parent") or L.REFERENCE) not in versions]
     orphan_html = ('<div class="branch">' + "".join(node(n) for n in sorted(orphans)) + "</div>") if orphans else ""
-    return (_howto('Every version is a <b>diff against the frozen reference tree</b>; nothing is ever '
+    howto = _howto('Every version is a <b>diff against the frozen reference tree</b>; nothing is ever '
                    'written back into <span class="mono">tagadalive</span>. Indentation is parentage: a '
                    'child was derived from the version above it, and its diff is stated against the '
                    'reference, not against its parent.')
-            + '<div class="tree">' + node(L.REFERENCE) + orphan_html + "</div>")
+    aside = (f'<div class="aside-k">Status</div>'
+             + _legend([(s, STATUS_COLORS[s]) for s in
+                        ("reference", "proposed", "piloted", "confirmed", "rejected")]))
+    return (_head(howto, aside) + '<div class="tree">' + node(L.REFERENCE) + orphan_html + "</div>")
 
 
 # ----------------------------------------------------------------- panels
@@ -645,8 +695,8 @@ def _panels(panels: Sequence[dict], benches: Sequence[dict], data_dir: Path) -> 
             else:
                 fresh, drop = _na("not played yet"), _na("—")
             rows.append(f'<tr><td>{_build_name(m["a"])}</td><td>{_build_name(m["b"])}</td>'
-                        f'<td class="num">{_rate_cell(m["rate"], m["discordant"], m["pairs"], SLATE)}</td>'
-                        f'<td class="num">{fresh}</td><td class="num">{drop}</td></tr>')
+                        f'<td class="num rate">{_rate_cell(m["rate"], m["discordant"], m["pairs"], SLATE)}</td>'
+                        f'<td class="num rate">{fresh}</td><td class="num">{drop}</td></tr>')
         kept_rate = (s.get("kept_discordant", 0) / s["kept_pairs"]) if s.get("kept_pairs") else 0.0
         totp = sum(v[0] for v in obs.values())
         totd = sum(v[1] for v in obs.values())
@@ -671,12 +721,15 @@ def _panels(panels: Sequence[dict], benches: Sequence[dict], data_dir: Path) -> 
     <span><span class="k">fights</span> <span class="num">{rec.get('fights', 0):,}</span></span>
   </div>
   {f'<div class="rec-note">{_esc(rec.get("notes", ""))}</div>' if rec.get("notes") else ""}
-  <div class="tw"><table class="grid small"><thead><tr><th>A build</th><th>B build</th>
-    <th class="num">screening discordance</th><th class="num">observed, fresh seeds</th>
+  <div class="tw"><table class="grid small panelgrid">
+    <colgroup><col style="width:20%"><col style="width:20%"><col style="width:22%">
+    <col style="width:22%"><col style="width:16%"></colgroup>
+    <thead><tr><th>A build</th><th>B build</th>
+    <th class="num rate">screening discordance</th><th class="num rate">observed, fresh seeds</th>
     <th class="num">shrinkage</th></tr></thead><tbody>{''.join(rows)}</tbody>
     <tfoot><tr><td colspan="2" class="name">whole panel</td>
-      <td class="num">{_rate_cell(kept_rate, s.get('kept_discordant', 0), s.get('kept_pairs', 0), SLATE)}</td>
-      <td class="num">{_rate_cell(obs_rate, totd, totp, ACCENT)}</td>
+      <td class="num rate">{_rate_cell(kept_rate, s.get('kept_discordant', 0), s.get('kept_pairs', 0), SLATE)}</td>
+      <td class="num rate">{_rate_cell(obs_rate, totd, totp, ACCENT)}</td>
       <td class="num"><b class="num" style="color:{scolor}">{shrink:+.0%}</b></td>
     </tr></tfoot></table></div>
 </div>""")
@@ -687,12 +740,16 @@ def _panels(panels: Sequence[dict], benches: Sequence[dict], data_dir: Path) -> 
         items = " ".join(f'<span class="mono idsuffix">{_esc(p.name)}</span>' for p in surveys)
         survey_html = (f'<p class="note">Survey panels (not bench panels, never rated): {items}. The '
                        "ladder describes the meta; it has not been screened for discordance.</p>")
-    return (_howto('A panel is a set of matchups chosen because they are <b>discordant</b> &mdash; the '
+    howto = _howto('A panel is a set of matchups chosen because they are <b>discordant</b> &mdash; the '
                    'two seats disagree often &mdash; so a bench on them has power. The screen picks the '
                    'best 10 of 40 matchups, so its rate is a maximum and therefore optimistic: the '
                    '<b>observed</b> column is what the same matchups deliver on fresh seeds, and '
                    '<b>shrinkage</b> is the gap. Negative shrinkage is the winner&rsquo;s curse, measured.')
-            + "".join(blocks) + survey_html)
+    aside = (f'<div class="aside-k">Bar colour</div>'
+             + _legend([("screening rate (optimistic)", SLATE), ("observed on fresh seeds", ACCENT)])
+             + f'<div class="aside-k">Shrinkage</div>'
+             + _legend([("the panel held up", GOOD), ("the panel shrank", BAD)]))
+    return _head(howto, aside) + "".join(blocks) + survey_html
 
 
 # --------------------------------------------------------------- timeline
@@ -724,12 +781,12 @@ def _timeline(records: Mapping[str, list[dict]], panel_effect: bool) -> str:
     by_kind: dict[str, int] = defaultdict(int)
     for e in events:
         by_kind[e["kind"]] += e["fights"]
-    return f"""
-{_howto('Every fight the programme has spent, grouped by the record it paid for: a <b>corpus</b> is '
+    howto = _howto(
+        'Every fight the programme has spent, grouped by the record it paid for: a <b>corpus</b> is '
         'randomised-weight fights for the regression, a <b>panel</b> is the screening run that picks '
-        'discordant matchups, a <b>bench</b> is a head-to-head. The line below is the best rating that '
-        'could have been claimed on each date, refitted from only the benches known by then.')}
-<div class="kpis compact">
+        'discordant matchups, a <b>bench</b> is a head-to-head. The line on the right is the best rating '
+        'that could have been claimed on each date, refitted from only the benches known by then.')
+    tiles = f"""<div class="kpis pair">
   <div class="kpi"><div class="k-label">fights spent</div><div class="k-value num">{total:,}</div>
     <div class="k-sub">across {len(events)} records</div>
     <div class="k-art">{_stacked_meter([(by_kind[k], KIND_COLORS[k]) for k in ('corpus', 'panel', 'bench')], width=170)}</div></div>
@@ -738,13 +795,15 @@ def _timeline(records: Mapping[str, list[dict]], panel_effect: bool) -> str:
       {_num(progress[-1][1], 3, sign=True) if progress else '&mdash;'}</div>
     <div class="k-sub">{_esc(progress[-1][2]) if progress else 'nothing rated yet'}</div></div>
 </div>
-<h3>Fights per record</h3>
-{_legend([(k, KIND_COLORS[k]) for k in ('corpus', 'panel', 'bench')])}
-{_bars_svg(events)}
-<h3>Best rating over time</h3>
-{_progress_svg(progress)}
+{_legend([(k, KIND_COLORS[k]) for k in ('corpus', 'panel', 'bench')])}"""
+    return f"""
+{_head(howto, tiles)}
+<div class="charts2">
+  <div><h3 class="flush">Fights per record</h3>{_bars_svg(events)}</div>
+  <div><h3 class="flush">Best rating over time</h3>{_progress_svg(progress)}</div>
+</div>
 <h3>Every record, oldest first</h3>
-<div class="tw"><table class="grid small sortable"><thead><tr><th>date</th><th>kind</th><th>record</th>
+<div class="tw narrow"><table class="grid small sortable"><thead><tr><th>date</th><th>kind</th><th>record</th>
 <th class="num">fights</th></tr></thead><tbody>{rows}</tbody></table></div>
 """
 
@@ -760,7 +819,7 @@ def _nice_top(value: float) -> float:
     return 10 * mag
 
 
-def _bars_svg(events: Sequence[Mapping[str, Any]], width: int = 940, height: int = 250) -> str:
+def _bars_svg(events: Sequence[Mapping[str, Any]], width: int = CHART_W, height: int = 268) -> str:
     if not events:
         return f'<p class="empty-chart">{_esc("nothing recorded yet")}</p>'
     pad_l, pad_r, pad_b, pad_t = 62, 16, 52, 22
@@ -797,11 +856,11 @@ def _bars_svg(events: Sequence[Mapping[str, Any]], width: int = 940, height: int
             + "".join(ticks) + "".join(bars) + "".join(labels) + "</svg>")
 
 
-def _progress_svg(points: Sequence[tuple[str, float, str]], width: int = 940, height: int = 210) -> str:
+def _progress_svg(points: Sequence[tuple[str, float, str]], width: int = CHART_W, height: int = 268) -> str:
     if not points:
         return f'<p class="empty-chart">{_esc("no pre-registered bench yet, so there is no rating to plot")}</p>'
-    if len(points) == 1:                       # one date: a plot would be all whitespace
-        height = 150
+    # The height is not trimmed for a single date any more: this chart sits beside
+    # the bar chart, and two boxes of one height read as one figure.
     pad_l, pad_r, pad_b, pad_t = 62, 16, 46, 22
     top = _nice_top(max(0.4, max(abs(p[1]) for p in points) * 1.3))
     n = len(points)
@@ -887,11 +946,16 @@ def _other_records(records: Mapping[str, list[dict]]) -> str:
     <span><span class="k">coefficients</span> <span class="num">{len(beta)}</span></span></div>
   <div class="rec-sub">intervals excluding zero: {moved}</div>
   {f'<div class="rec-note">{_esc(rec.get("notes", ""))}</div>' if rec.get("notes") else ""}</div>""")
-    body = "".join(blocks) or f'<p class="empty-chart">{_esc("no fits or corpora recorded yet")}</p>'
-    return (_howto('The raw material every other tab leans on. A <b>corpus</b> is a pile of fights played '
+    body = (f'<div class="cards2">{"".join(blocks)}</div>' if blocks
+            else f'<p class="empty-chart">{_esc("no fits or corpora recorded yet")}</p>')
+    howto = _howto('The raw material every other tab leans on. A <b>corpus</b> is a pile of fights played '
                    'with every constant multiplied by a random factor; a <b>fit</b> is the logistic '
                    'regression of who won on those factors, which is where every &beta; on the '
-                   'coefficients tab comes from.') + body)
+                   'coefficients tab comes from.')
+    aside = (f'<div class="aside-k">Record kind</div>'
+             + _legend([("corpus — the fights", KIND_COLORS["corpus"]),
+                        ("fit — the regression on them", KIND_COLORS["fit"])]))
+    return _head(howto, aside) + body
 
 
 # ------------------------------------------------------------------- page
@@ -909,7 +973,11 @@ CSS = f"""
 html {{ background: var(--bg); }}
 body {{ font-family: var(--sans); background: var(--bg); color: var(--text);
         font-size: 13.5px; line-height: 1.5; -webkit-font-smoothing: antialiased; }}
-.wrap {{ max-width: 1360px; margin: 0 auto; padding: 30px 30px 72px; }}
+/* 1780px of content: a 1920 screen keeps a calm gutter and nothing else is
+   wasted. Prose never follows the container -- every block of running text is
+   capped near 90 characters, which is why the wide blocks are grids and not
+   paragraphs. */
+.wrap {{ max-width: 1780px; margin: 0 auto; padding: 26px 36px 64px; }}
 
 /* --- type scale ------------------------------------------------------- */
 .title {{ font-size: 21px; font-weight: 600; letter-spacing: -.015em; color: var(--text); }}
@@ -925,22 +993,28 @@ h3 .h3-sub {{ text-transform: none; letter-spacing: 0; color: var(--faint); font
 .na {{ color: var(--faint); font-size: 12px; font-style: italic; white-space: nowrap; }}
 .nocaps {{ text-transform: none; letter-spacing: 0; }}
 .ratecell {{ display: inline-flex; align-items: center; justify-content: flex-end; gap: 8px; }}
+/* On a wide page a right-aligned rate drifts an inch away from the build it
+   describes, so the two rate columns read from their own left edge. */
+table.grid.panelgrid th.rate, table.grid.panelgrid td.rate {{ text-align: left; }}
+table.grid.panelgrid td.rate .ratecell {{ justify-content: flex-start; }}
+table.grid.panelgrid td.rate .na {{ padding-left: 2px; }}
 .ratecell .meter {{ flex: none; }}
-.note {{ font-size: 12px; color: var(--muted); max-width: 100ch; margin-top: 12px; }}
+.note {{ font-size: 12px; color: var(--muted); max-width: 90ch; margin-top: 12px; }}
 .idsuffix {{ color: var(--faint); font-weight: 400; }}
 a {{ color: var(--accent); text-decoration: none; }}
 a:hover {{ text-decoration: underline; }}
 
 /* --- header, hero, kpis ----------------------------------------------- */
+.top {{ display: grid; grid-template-columns: minmax(0, 660px) minmax(0, 1fr); gap: 16px;
+        align-items: stretch; margin: 16px 0 18px; }}
 .hero {{ background: linear-gradient(180deg, var(--surface2), var(--surface));
          border: 1px solid var(--line-soft); border-left: 3px solid var(--muted);
-         border-radius: 10px; padding: 14px 18px; margin: 18px 0 16px; font-size: 14.5px;
-         color: var(--text2); max-width: 110ch; }}
+         border-radius: 10px; padding: 15px 18px; font-size: 14.5px;
+         color: var(--text2); display: flex; align-items: center; }}
 .hero b {{ color: var(--text); font-weight: 600; }}
-.kpis {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(212px, 1fr)); gap: 12px;
-         margin-bottom: 20px; }}
-.kpis.compact {{ grid-template-columns: repeat(auto-fill, minmax(196px, 236px));
-                 justify-content: start; margin-bottom: 18px; }}
+.kpis {{ display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }}
+.kpis.quad {{ grid-template-columns: repeat(4, minmax(0, 1fr)); }}
+.kpis.pair {{ grid-template-columns: repeat(2, minmax(0, 220px)); justify-content: start; }}
 .kpi {{ background: var(--surface); border: 1px solid var(--line-soft); border-radius: 10px;
         padding: 14px 16px 15px; }}
 .kpi .k-label {{ font-size: 10.5px; text-transform: uppercase; letter-spacing: .09em;
@@ -966,9 +1040,37 @@ a:hover {{ text-decoration: underline; }}
 .view > h2 {{ display: none; }}
 
 /* --- how to read, legend ---------------------------------------------- */
+/* Every tab opens with the same band: the note on the left at reading width,
+   its furniture (legend, tiles) on the right instead of stacked underneath. */
+.viewhead {{ display: grid; grid-template-columns: minmax(0, 700px) minmax(0, 1fr);
+             gap: 20px 28px; align-items: center; margin-bottom: 18px; }}
+.viewhead.solo {{ grid-template-columns: minmax(0, 700px); }}
+.viewhead .howto {{ margin-bottom: 0; height: 100%; }}
+.viewhead .aside > :last-child {{ margin-bottom: 0; }}
+.aside-k {{ font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: .09em;
+            color: var(--muted); margin-bottom: 7px; }}
+.aside-k + .legend {{ margin-bottom: 14px; }}
+.aside.boxed {{ background: var(--surface); border: 1px solid var(--line-soft);
+                border-radius: 10px; padding: 14px 16px; align-self: start; }}
+.factlist > div {{ display: flex; align-items: baseline; gap: 8px; padding: 5px 0;
+                   border-bottom: 1px solid var(--line-soft); font-size: 12.5px; }}
+.factlist > div:last-child {{ border-bottom: 0; }}
+.factlist .k {{ color: var(--muted); font-size: 10.5px; text-transform: uppercase;
+                letter-spacing: .07em; width: 92px; flex: none; }}
+.factlist b {{ font-size: 14px; }}
+/* A wide block next to a narrow one: the bench matrix and what explains it. */
+.split {{ display: grid; grid-template-columns: max-content minmax(260px, 1fr); gap: 20px;
+          align-items: start; }}
+.charts2 {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 24px;
+            align-items: start; }}
+.cards2 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 620px), 1fr));
+           gap: 12px; align-items: start; }}
+.cards2 > .rec {{ margin-bottom: 0; }}
+.tw.narrow {{ max-width: 720px; }}
+h3.flush {{ margin-top: 0; }}
 .howto {{ display: flex; gap: 14px; background: var(--surface); border: 1px solid var(--line-soft);
           border-left: 2px solid var(--accent); border-radius: 8px; padding: 11px 15px;
-          color: var(--text2); font-size: 13px; max-width: 108ch; margin-bottom: 16px; }}
+          color: var(--text2); font-size: 13px; max-width: 700px; margin-bottom: 16px; }}
 .howto b {{ color: var(--text); font-weight: 600; }}
 .howto-k {{ flex: none; width: 86px; color: var(--muted); font-size: 10px; font-weight: 600;
             text-transform: uppercase; letter-spacing: .09em; padding-top: 3px; }}
@@ -1015,7 +1117,18 @@ td.name {{ font-weight: 600; color: var(--text); white-space: nowrap; }}
 td.mono.name {{ font-family: var(--mono); font-size: 12px; letter-spacing: .01em; }}
 td.tight {{ padding: 4px 12px; line-height: 0; }}
 td.ids {{ line-height: 1.9; }}
-td.diff {{ min-width: 260px; }}
+td.diff {{ min-width: 280px; }}
+/* The leaderboard is the one table that has to fit the fold, so its geometry is
+   stated rather than guessed: the interval column gets the ruler's width, and
+   the diff column takes whatever is left over. */
+table.lb col.c-name {{ width: 200px; }}
+table.lb col.c-status {{ width: 112px; }}
+table.lb col.c-rating {{ width: 136px; }}
+table.lb col.c-ci {{ width: {CI_W + 28}px; }}
+table.lb col.c-pairs {{ width: 122px; }}
+table.lb col.c-ids {{ width: 136px; }}
+table.lb col.c-health {{ width: 136px; }}
+table.coef td.tight, table.lb td.tight {{ width: 1px; }}
 td.ref-val {{ color: var(--text2); }}
 td.over {{ color: var(--text); font-weight: 600; }}
 td.same, .same {{ color: var(--faint); }}
@@ -1028,10 +1141,14 @@ tr.is-ref:hover td {{ background: #18202f; }}
 th.axis-th {{ font-weight: 600; }}
 .axis-svg {{ display: block; margin-top: 3px; }}
 text.axis {{ fill: var(--muted); font-size: 10px; font-family: var(--sans); }}
+/* The charts used to be a 940px drawing stretched over the column, which scaled
+   their glyphs up with it; they now render near 1:1, so the glyphs are sized. */
+svg.chart text.axis {{ font-size: 11.5px; }}
+svg.chart text.axis-title {{ font-size: 10.5px; }}
 text.axis.mono {{ font-family: var(--mono); }}
 text.axis-title {{ fill: var(--faint); font-size: 10px; text-transform: uppercase;
                    letter-spacing: .08em; font-family: var(--sans); }}
-text.bar-val {{ fill: var(--text2); font-size: 10.5px; font-variant-numeric: tabular-nums;
+text.bar-val {{ fill: var(--text2); font-size: 12px; font-variant-numeric: tabular-nums;
                 font-family: var(--sans); }}
 svg.ci, svg.sweep, svg.meter {{ display: block; }}
 
@@ -1061,7 +1178,7 @@ table.matrix th.corner {{ color: var(--faint); }}
 .meta {{ display: flex; gap: 6px 24px; flex-wrap: wrap; font-size: 12.5px; color: var(--text2); }}
 .meta .k {{ color: var(--muted); font-size: 10.5px; text-transform: uppercase; letter-spacing: .07em;
             margin-right: 3px; }}
-.rec-note {{ font-size: 12px; color: var(--muted); margin-top: 9px; max-width: 110ch; }}
+.rec-note {{ font-size: 12px; color: var(--muted); margin-top: 9px; max-width: 90ch; }}
 .rec-sub {{ font-size: 12.5px; color: var(--text2); margin-top: 9px; }}
 details {{ margin-top: 10px; }}
 summary {{ cursor: pointer; color: var(--muted); font-size: 12px; padding: 3px 0; }}
@@ -1070,12 +1187,17 @@ details[open] summary {{ margin-bottom: 8px; }}
 
 /* --- lineage ----------------------------------------------------------- */
 .tree {{ margin-top: 2px; }}
+/* The node is two columns on a wide screen: who it is and where it came from on
+   the left, what it actually changes on the right. */
 .node {{ position: relative; background: var(--surface); border: 1px solid var(--line-soft);
          border-left: 3px solid var(--line); border-radius: 10px; padding: 12px 15px;
-         margin-bottom: 10px; }}
-.node-head {{ display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }}
+         margin-bottom: 10px; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 420px);
+         gap: 6px 28px; align-items: start; }}
+.node-head {{ display: flex; gap: 10px; align-items: baseline; flex-wrap: wrap; }}
+.node-head .rec-when {{ margin-left: 0; }}
 .node-name {{ font-size: 14.5px; font-weight: 600; }}
-.node-diff {{ margin: 8px 0 2px; }}
+.node-main .rec-note {{ margin-top: 7px; }}
+.node-diff {{ border-left: 1px solid var(--line-soft); padding-left: 20px; }}
 .branch {{ margin-left: 16px; padding-left: 24px; border-left: 1px solid var(--line); }}
 .branch > .node::before {{ content: ""; position: absolute; left: -24px; top: 24px; width: 21px;
          height: 1px; background: var(--line); }}
@@ -1088,12 +1210,34 @@ svg.chart {{ display: block; width: 100%; background: var(--surface);
                 padding: 26px; text-align: center; color: var(--faint); font-size: 12.5px; }}
 
 footer {{ color: var(--faint); font-size: 11.5px; margin-top: 36px; border-top: 1px solid var(--line-soft);
-          padding-top: 14px; max-width: 110ch; line-height: 1.7; }}
+          padding-top: 14px; max-width: 90ch; line-height: 1.7; }}
 
+/* Below ~1500px the side-by-side arrangements have nothing left to gain, so
+   every grid folds back to one column and the page reads as it did before. */
+@media (max-width: 1500px) {{
+  .top {{ grid-template-columns: minmax(0, 1fr); }}
+  .viewhead {{ grid-template-columns: minmax(0, 1fr); align-items: start; }}
+  .viewhead .howto {{ height: auto; }}
+  .charts2 {{ grid-template-columns: minmax(0, 1fr); }}
+  .split {{ grid-template-columns: minmax(0, 1fr); }}
+  .aside.boxed {{ max-width: 700px; }}
+  .node {{ grid-template-columns: minmax(0, 1fr); }}
+  .node-diff {{ border-left: 0; padding-left: 0; margin-top: 8px; }}
+  .tw.narrow {{ max-width: none; }}
+  /* The stated leaderboard geometry is a wide-screen affordance; below that the
+     columns go back to fitting themselves and the ruler shrinks with them. The
+     axis label size is scaled up by the same factor the SVG is scaled down by,
+     so the ticks still render at their 10px. */
+  table.lb col {{ width: auto; }}
+  table.lb svg.ci, table.lb .axis-svg {{ width: 204px; }}
+  table.lb .axis-svg text.axis {{ font-size: 14.7px; }}
+  td.diff {{ min-width: 220px; }}
+}}
 @media (max-width: 1180px) {{
   .wrap {{ padding: 22px 18px 60px; }}
   .howto {{ flex-direction: column; gap: 4px; }}
   .howto-k {{ width: auto; padding-top: 0; }}
+  .kpis {{ grid-template-columns: repeat(auto-fit, minmax(212px, 1fr)); }}
 }}
 """
 
@@ -1249,6 +1393,7 @@ def build_html(panel_effect: bool = True, boot: int = 200) -> str:
     everything measured against the frozen reference <span class="mono">tagadalive/main</span>
     <span class="sep">&middot;</span>rendered {_date.today().isoformat()}</div>
 </header>
+<div class="top">
 {_verdict(best, versions)}
 <div class="kpis">
   <div class="kpi"><div class="k-label">best version vs reference</div>
@@ -1265,6 +1410,7 @@ def build_html(panel_effect: bool = True, boot: int = 200) -> str:
   <div class="kpi"><div class="k-label">fights spent</div>
     <div class="k-value num">{fights:,}</div>
     <div class="k-sub">corpora, screens and benches</div></div>
+</div>
 </div>
 <nav class="tabbar" role="tablist">{tabs}</nav>
 {bodies}
