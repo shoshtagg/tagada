@@ -56,9 +56,15 @@ CSV_FIELDS = ["matchup", "seed", "orientation", "entity", "team", "win", *FACTOR
 # ----------------------------------------------------------------- collect
 
 
-def probe_ai(log_range: float | None = None) -> str:
-    """A tagadalive copy with the probe patched in and switched on (src/tuning/probes.py)."""
-    return perturb_ai(log_range)
+def probe_ai(log_range: float | None = None, base: str = "reference", one_sided: bool = False) -> str:
+    """A copy of `base` (a ledger version; its overrides are applied first) with the
+    probe patched in. One-sided: only team 1's leek draws factors, team 2 plays
+    `base` unchanged, so the fit measures the slope against that actual opponent."""
+    overrides = {}
+    if base != "reference":
+        from src.tuning import ledger as L
+        overrides = dict(L.load_versions()[base]["overrides"])
+    return perturb_ai(log_range, overrides, side=0 if one_sided else -1)
 
 
 def parse_probe_lines(result: dict) -> list[dict]:
@@ -87,8 +93,8 @@ def parse_probe_lines(result: dict) -> list[dict]:
 
 def collect(roster: Path, fights: int, first_seed: int, turns: int, jobs: int | None, out: Path,
             rng_seed: int = 0, log_range: float | None = None, base: str = "reference",
-            record: bool = True, notes: str = "") -> int:
-    ai = probe_ai(log_range)
+            record: bool = True, notes: str = "", one_sided: bool = False) -> int:
+    ai = probe_ai(log_range, base, one_sided)
     print(f"probe AI: {ai}", file=sys.stderr)
     jobs_list = _roster_jobs(roster, fights, first_seed, turns, ai, rng_seed)
     out.parent.mkdir(parents=True, exist_ok=True)
@@ -116,6 +122,7 @@ def collect(roster: Path, fights: int, first_seed: int, turns: int, jobs: int | 
         from src.tuning import ledger as L
 
         rec = L.append_record("corpus", {"kind": "perturb", "format": "1v1", "base": base, "roster": str(roster),
+                                         "one_sided": one_sided,
                                          "fights": len(jobs_list) - failed, "rows": n_rows,
                                          "seeds": {"first": first_seed, "count": fights // 2}, "turns": turns,
                                          "rng_seed": rng_seed, "pairing": "random distinct pairs, one seed per pair, both orientations",
@@ -152,11 +159,12 @@ def load_fights(path: Path):
     X, y, ident = [], [], []
     for key in sorted(by_fight):
         teams = by_fight[key]
-        if set(teams) != {1, 2}:
+        if 1 not in teams:
             continue
-        a, b = teams[1], teams[2]
+        a, b = teams[1], teams.get(2)
         la = [math.log(float(a[f])) for f in FACTORS]
-        lb = [math.log(float(b[f])) for f in FACTORS]
+        # One-sided corpus: team 2 logged nothing and played the centre, factor 1.
+        lb = [math.log(float(b[f])) for f in FACTORS] if b is not None else [0.0] * len(FACTORS)
         # Linear block: own minus enemy. Curvature block: own^2 minus enemy^2,
         # so a negative coefficient means the win rate peaks near the current
         # value (factor 1) and the peak sits at ln f = -beta / (2 gamma).
@@ -205,11 +213,28 @@ def _logit_fit(X, y, ident, l2: float, fixed_effects: str):
     return theta[:k], ll
 
 
+def _archetypes(roster_path: Path) -> dict[str, str]:
+    """Build label (`Name#id`) -> damage type, as src/tuning/ladder.py classifies it."""
+    from src.tuning.ladder import damage_type
+    from src.tuning import roster as R
+    return {f"{b['name']}#{b['id']}": damage_type(b) for b in R.load(roster_path)["leeks"]}
+
+
 def fit(path: Path, l2: float = 1e-4, fixed_effects: str = "build", boot: int = 200, rng_seed: int = 0,
-        curvature: bool = False) -> Fit:
+        curvature: bool = False, subset: tuple[str, str, Path] | None = None) -> Fit:
+    """`subset=(side, archetype, roster)` keeps only fights whose own ("own") or
+    enemy build is of that damage type, so a coefficient's effect can be read
+    per archetype instead of averaged over the pool."""
     import numpy as np
 
     X, y, ident = load_fights(path)
+    if subset is not None:
+        side, arche, roster_path = subset
+        kinds = _archetypes(roster_path)
+        keep = np.array([kinds.get(d[side]) == arche for d in ident])
+        if keep.sum() < 50:
+            raise TagadAIError(f"only {int(keep.sum())} fights with {side}={arche}; not enough to fit")
+        X, y, ident = X[keep], y[keep], [d for d, k in zip(ident, keep) if k]
     X = _design(X, curvature)
     k = len(FACTORS)
     theta, ll = _logit_fit(X, y, ident, l2, fixed_effects)
@@ -271,6 +296,8 @@ def main() -> int:
     c.add_argument("--rng-seed", type=int, default=0)
     c.add_argument("--log-range", type=float, default=None, help="override PERTURB_LOG_RANGE (default ln 3)")
     c.add_argument("--base", default="reference", help="ledger version the dice are centred on")
+    c.add_argument("--one-sided", action="store_true",
+                   help="randomise team 1 only; team 2 plays --base unchanged (slope against the real opponent)")
     c.add_argument("--no-record", action="store_true", help="do not append a ledger corpus record")
     c.add_argument("--notes", default="")
     f = sub.add_parser("fit", help="regress the outcome on the log factors")
@@ -279,6 +306,9 @@ def main() -> int:
     f.add_argument("--fe", choices=["none", "build"], default="build")
     f.add_argument("--boot", type=int, default=200)
     f.add_argument("--curvature", action="store_true", help="add ln(f)^2 terms; reports where each coefficient peaks")
+    f.add_argument("--by", choices=["own", "enemy"], default=None,
+                   help="also fit per damage type of the own / enemy build (strength, magic) and print them side by side")
+    f.add_argument("--roster", type=Path, default=Path("data/roster_20260824.json"), help="builds for --by")
     f.add_argument("--json", action="store_true")
     f.add_argument("--base", default="reference", help="ledger version the corpus was collected around")
     f.add_argument("--no-record", action="store_true", help="do not append a ledger fit record")
@@ -287,9 +317,16 @@ def main() -> int:
     try:
         if args.cmd == "collect":
             collect(args.roster, args.fights, args.first_seed, args.turns, args.jobs, args.csv,
-                    args.rng_seed, args.log_range, args.base, not args.no_record, args.notes)
+                    args.rng_seed, args.log_range, args.base, not args.no_record, args.notes, args.one_sided)
         else:
             res = fit(args.csv, args.l2, args.fe, args.boot, curvature=args.curvature)
+            by = {}
+            if args.by:
+                for arche in ("strength", "magic"):
+                    try:
+                        by[arche] = fit(args.csv, args.l2, args.fe, args.boot, subset=(args.by, arche, args.roster))
+                    except TagadAIError as e:
+                        print(f"{args.by}={arche}: {e}", file=sys.stderr)
             if not args.no_record:
                 from src.tuning import ledger as L
 
@@ -301,7 +338,11 @@ def main() -> int:
                                               "n_fights": res.n_fights, "beta": res.beta, "ci": res.ci,
                                               "gamma": res.gamma, "gamma_ci": res.gamma_ci, "peak": peak,
                                               "fixed_effects": args.fe, "boot": args.boot, "l2": args.l2,
-                                              "curvature": bool(args.curvature), "notes": args.notes})
+                                              "curvature": bool(args.curvature), "notes": args.notes,
+                                              "by": ({"side": args.by, "beta": {a: r.beta for a, r in by.items()},
+                                                      "ci": {a: r.ci for a, r in by.items()},
+                                                      "n_fights": {a: r.n_fights for a, r in by.items()}}
+                                                     if by else None)})
                 print(f"ledger fit {rec['id']}", file=sys.stderr)
             if args.json:
                 print(json.dumps({"beta": res.beta, "ci": res.ci, "gamma": res.gamma, "gamma_ci": res.gamma_ci,
@@ -309,6 +350,11 @@ def main() -> int:
                                   "log_loss": res.log_loss, "baseline": res.baseline_log_loss}, indent=1))
             else:
                 report(res)
+                if by:
+                    print(f"\nper {args.by} archetype (beta, 90% interval):")
+                    print(f"{'coef':10s} " + " ".join(f"{a + ' (' + str(r.n_fights) + ')':>28s}" for a, r in by.items()))
+                    for name in FACTORS:
+                        print(f"{name:10s} " + " ".join(f"{r.beta[name]:+7.3f} [{r.ci[name][0]:+.3f},{r.ci[name][1]:+.3f}]".rjust(28) for r in by.values()))
     except TagadAIError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

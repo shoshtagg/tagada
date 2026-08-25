@@ -30,7 +30,8 @@ from pathlib import Path
 
 from src.common.errors import TagadAIError
 from src.localfight.batch import GeneratorPool
-from src.tools.aibench import Fight, binom_exact_two_sided, measure
+from src.tools.aibench import ERROR_LEVELS, Fight, binom_exact_two_sided, measure
+from src.localfight.logs import collect_logs, parse_turn_stats
 from src.tools.localfight import build_scenario, link_ai_tree
 from src.tuning import ledger as L
 from src.tuning import roster as R
@@ -57,13 +58,75 @@ def _jobs(roster: dict, matchups: list[tuple[dict, dict]], ai_a: str, ai_b: str,
     return out
 
 
-def _play(jobs, workers: int | None) -> list[Fight | None]:
+def _play(jobs, workers: int | None) -> tuple[list[Fight | None], list[dict | None]]:
+    """Fights plus, per fight, what each entity's search did (ops, evaluations, errors)."""
     with GeneratorPool(workers=workers) as gen:
         def progress(done, total):
             print(f"\r  {done}/{total} fights", end="", file=sys.stderr)
         results = gen.map([j[3] for j in jobs], progress=progress)
     print(file=sys.stderr)
-    return [measure(r) if r is not None else None for r in results]
+    return ([measure(r) if r is not None else None for r in results],
+            [_entity_stats(r) if r is not None else None for r in results])
+
+
+def _entity_stats(result: dict) -> dict:
+    """Per entity id: ops ratios and ComboExplorer evaluations per turn, error lines."""
+    out: dict[int, dict] = defaultdict(lambda: {"ops": [], "combos": [], "errors": 0, "turns": 0})
+    for t in parse_turn_stats(result):
+        e = out[t.entity_id]
+        e["ops"].append(t.ops_ratio)
+        e["turns"] += 1
+        if t.combos >= 0:
+            e["combos"].append(t.combos)
+    for eid, lvl, _ in collect_logs(result):
+        if lvl in ERROR_LEVELS:
+            out[eid]["errors"] += 1
+    return dict(out)
+
+
+def _health(jobs, fights, stats) -> dict:
+    """Health of each AI side over a bench: op budget use, search size, errors, draws.
+
+    Entity ids are 0 (slot 0, build a) and 1 (slot 1, build b); `a_slot` says
+    which slot AI A drove, so the numbers are pooled per AI, not per build.
+    """
+    import statistics as st
+    acc = {"a": {"ops": [], "combos": [], "errors": 0, "fights": 0, "draws": 0, "turns": []},
+           "b": {"ops": [], "combos": [], "errors": 0, "fights": 0, "draws": 0, "turns": []}}
+    for (m, seed, a_slot, _), f, es in zip(jobs, fights, stats):
+        if f is None or es is None:
+            continue
+        for side, eid in (("a", a_slot), ("b", 1 - a_slot)):
+            e = es.get(eid, {"ops": [], "combos": [], "errors": 0, "turns": 0})
+            h = acc[side]
+            h["ops"] += e["ops"]
+            h["combos"] += e["combos"]
+            h["errors"] += e["errors"]
+            h["fights"] += 1
+            h["draws"] += f.winner < 0
+            h["turns"].append(f.turns)
+
+    def q(v, p):
+        return round(sorted(v)[min(len(v) - 1, int(p * len(v)))], 3) if v else None
+    return {side: {"fights": h["fights"], "errors": h["errors"], "draw_rate": round(h["draws"] / h["fights"], 3) if h["fights"] else None,
+                   "ops_median": q(h["ops"], .5), "ops_p90": q(h["ops"], .9),
+                   "ops_over_95": round(sum(x >= 0.95 for x in h["ops"]) / len(h["ops"]), 3) if h["ops"] else None,
+                   "combos_median": q(h["combos"], .5), "turns_median": q(h["turns"], .5)}
+            for side, h in acc.items()}
+
+
+def _held_out(panel: dict) -> dict:
+    """How many of the panel's builds also sit in a roster any recorded corpus was fitted on."""
+    ids = {m["a_id"] for m in panel["matchups"]} | {m["b_id"] for m in panel["matchups"]}
+    seen: set[int] = set()
+    rosters = []
+    for rec in L.load_records("corpus"):
+        rp = rec.get("roster")
+        if rp and Path(rp).is_file() and rp not in rosters:
+            rosters.append(rp)
+            seen |= {b["id"] for b in json.loads(Path(rp).read_text()).get("leeks", [])}
+    overlap = len(ids & seen)
+    return {"builds": len(ids), "overlap": overlap, "rosters": rosters, "held_out": overlap == 0}
 
 
 def _pairs(jobs, fights) -> dict[int, list[str]]:
@@ -82,17 +145,43 @@ def _pairs(jobs, fights) -> dict[int, list[str]]:
     return verdicts
 
 
+def _load_pool(path: Path, pool: str | None) -> dict:
+    """A roster file, or a ladder file (`src.tuning.ladder`) restricted to one of its
+    panels: `solo` (top leeks), `farmer` or `team` (every leek of those squads).
+    Ladder builds get the roster op budget from the newest roster on disk."""
+    data = json.loads(path.read_text())
+    if "panels" not in data:
+        return R.load(path)
+    if pool not in data["panels"]:
+        raise TagadAIError(f"{path} is a ladder file; pass --pool solo|farmer|team")
+    leeks = {int(k): v for k, v in data["leeks"].items()}
+    if pool == "solo":
+        ids = [p["leek"] for p in data["panels"]["solo"]]
+    else:
+        ids = [i for p in data["panels"][pool] for i in p["leeks"]]
+    seen, builds = set(), []
+    for i in ids:
+        if i not in seen:
+            seen.add(i)
+            builds.append(leeks[i])
+    rosters = sorted(Path("data").glob("roster_*.json"))
+    budget = R.load(rosters[-1]) if rosters else {"cores": 22, "ram": 28}
+    return {"date": data["date"], "cores": budget["cores"], "ram": budget["ram"], "leeks": builds,
+            "source": f"{path}:{pool}"}
+
+
 def screen(roster_path: Path, pairs: int, seeds: int, first_seed: int, turns: int, jobs: int | None,
            out: Path, rng_seed: int, log_range: float | None, keep: int, record: bool = True,
-           notes: str = "") -> None:
-    roster = R.load(roster_path)
+           notes: str = "", pool: str | None = None) -> None:
+    roster = _load_pool(roster_path, pool)
     rng = random.Random(rng_seed)
     matchups = [tuple(rng.sample(roster["leeks"], 2)) for _ in range(pairs)]
     noisy = probe_ai(log_range)
     link_ai_tree(CURRENT_AI)
     print(f"{pairs} matchups x {seeds} seeds x 2: current AI vs randomised copy {noisy}", file=sys.stderr)
     js = _jobs(roster, matchups, CURRENT_AI, noisy, seeds, first_seed, turns)
-    verdicts = _pairs(js, _play(js, jobs))
+    fights, _stats = _play(js, jobs)
+    verdicts = _pairs(js, fights)
     rows = []
     for m, (ba, bb) in enumerate(matchups):
         v = verdicts.get(m, [])
@@ -113,11 +202,16 @@ def screen(roster_path: Path, pairs: int, seeds: int, first_seed: int, turns: in
     kp = sum(r["pairs"] for r in kept)
     print(f"kept top {len(kept)}: {kd}/{kp} discordant ({kd / kp:.0%})" if kp else "", file=sys.stderr)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(json.dumps({"roster": str(roster_path), "screen": {"seeds": seeds, "first_seed": first_seed,
-                               "noisy_ai": noisy}, "matchups": kept, "all": rows}, indent=1))
+    # The panel carries its builds, so `run` never depends on the roster file
+    # staying where it was (and a ladder pool has no roster file at all).
+    used = {b["id"]: b for pair in matchups for b in pair}
+    out.write_text(json.dumps({"roster": str(roster_path), "pool": pool, "cores": roster["cores"], "ram": roster["ram"],
+                               "screen": {"seeds": seeds, "first_seed": first_seed, "noisy_ai": noisy},
+                               "matchups": kept, "all": rows,
+                               "builds": {str(k): v for k, v in used.items()}}, indent=1))
     print(f"-> {out}", file=sys.stderr)
     if record:
-        rec = L.append_record("panel", {"format": "1v1", "path": str(out), "roster": str(roster_path),
+        rec = L.append_record("panel", {"format": "1v1", "path": str(out), "roster": str(roster_path), "pool": pool,
                                         "screen": {"seeds": seeds, "first_seed": first_seed, "noisy_ai": noisy,
                                                    "screened": len(rows), "kept": len(kept),
                                                    "turns": turns, "rng_seed": rng_seed},
@@ -129,14 +223,21 @@ def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, tur
         jobs: int | None, alpha: float, version_a: str | None = None, version_b: str | None = None,
         preregistered: bool = False, record: bool = True, notes: str = "") -> dict:
     panel = json.loads(panel_path.read_text())
-    roster = R.load(Path(panel["roster"]))
+    if "builds" in panel:
+        roster = {"cores": panel["cores"], "ram": panel["ram"],
+                  "leeks": [panel["builds"][k] for k in panel["builds"]]}
+    else:
+        roster = R.load(Path(panel["roster"]))
     by_id = {b["id"]: b for b in roster["leeks"]}
     matchups = [(by_id[m["a_id"]], by_id[m["b_id"]]) for m in panel["matchups"]]
     for ai in {ai_a, ai_b}:
         link_ai_tree(ai)
     print(f"A = {ai_a}  B = {ai_b}  {len(matchups)} matchups x {seeds} seeds x 2", file=sys.stderr)
     js = _jobs(roster, matchups, ai_a, ai_b, seeds, first_seed, turns)
-    verdicts = _pairs(js, _play(js, jobs))
+    fights, stats = _play(js, jobs)
+    verdicts = _pairs(js, fights)
+    health = _health(js, fights, stats)
+    held = _held_out(panel)
     sa = sum(v.count("sweep_A") for v in verdicts.values())
     sb = sum(v.count("sweep_B") for v in verdicts.values())
     n = sum(len(v) for v in verdicts.values())
@@ -151,6 +252,12 @@ def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, tur
                             "split": v.count("split")})
     verdict = ("A better" if sa > sb else "B better") if p < alpha else "no difference shown"
     print(f"pairs {n}  sweeps A {sa}  sweeps B {sb}  split {n - sa - sb}  p = {p:.3f}  -> {verdict}")
+    for side in ("a", "b"):
+        h = health[side]
+        print(f"health {side.upper()}: errors {h['errors']}  draws {h['draw_rate']}  ops median {h['ops_median']} p90 {h['ops_p90']} "
+              f"over95 {h['ops_over_95']}  combos median {h['combos_median']}  turns median {h['turns_median']}")
+    if not held["held_out"]:
+        print(f"note: {held['overlap']}/{held['builds']} panel builds also sit in a fitted roster; not a held-out bench")
     out = {"pairs": n, "sweep_A": sa, "sweep_B": sb, "p": p, "verdict": verdict}
     if record:
         rec = L.append_record("bench", {
@@ -160,7 +267,7 @@ def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, tur
             "panel": str(panel_path), "seeds": {"first": first_seed, "count": seeds},
             "preregistered": bool(preregistered), "per_matchup": per_matchup,
             "totals": {"pairs": n, "sweep_a": sa, "sweep_b": sb, "split": n - sa - sb, "p": p},
-            "fights": len(js), "notes": notes})
+            "fights": len(js), "health": health, "held_out": held, "notes": notes})
         out["record"] = rec["id"]
         print(f"ledger bench {rec['id']}"
               + ("" if preregistered else " (exploratory: not rated)"), file=sys.stderr)
@@ -171,7 +278,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("screen", help="rank roster matchups by discordance against a randomised copy")
-    s.add_argument("--roster", type=Path, required=True)
+    s.add_argument("--roster", type=Path, required=True, help="a roster file, or a ladder file with --pool")
+    s.add_argument("--pool", choices=["solo", "farmer", "team"], default=None,
+                   help="with a ladder file: which panel's builds to draw matchups from")
     s.add_argument("--pairs", type=int, default=40, help="random build pairs to screen")
     s.add_argument("--seeds", type=int, default=10)
     s.add_argument("--first-seed", type=int, default=10001)
@@ -202,7 +311,7 @@ def main() -> int:
     try:
         if args.cmd == "screen":
             screen(args.roster, args.pairs, args.seeds, args.first_seed, args.turns, args.jobs, args.out,
-                   args.rng_seed, args.log_range, args.keep, not args.no_record, args.notes)
+                   args.rng_seed, args.log_range, args.keep, not args.no_record, args.notes, args.pool)
         else:
             # A version name is materialised here, so --ai-a v001-... is the same
             # run as --ai-a .cache/variants/v-.../main, recorded under its name.
