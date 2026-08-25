@@ -72,9 +72,33 @@ def roster_of(rec: Mapping[str, Any]) -> dict | None:
     """The roster a record leans on, named directly or through its panel."""
     direct = _load(str(rec.get("roster") or ""))
     if direct is not None:
-        return direct
+        return _as_roster(direct, rec)
     panel = panel_of(rec)
-    return _load(str((panel or {}).get("roster") or ""))
+    if panel and isinstance(panel.get("builds"), Mapping):
+        # A screened panel carries its own builds (ladder panels do), so it
+        # needs no roster file at all.
+        return {"date": panel.get("date", NOT_RECORDED), "cores": panel.get("cores"), "ram": panel.get("ram"),
+                "leeks": list(panel["builds"].values()), "source": panel.get("roster")}
+    return _as_roster(_load(str((panel or {}).get("roster") or "")), panel or rec)
+
+
+def _as_roster(data: dict | None, rec: Mapping[str, Any]) -> dict | None:
+    """A roster file as is; a ladder file (`leeks` keyed by id, `panels`) narrowed
+    to the pool the record drew from, with the `source` tag ladder builds lack."""
+    if data is None or "panels" not in data:
+        return data
+    pool = str(rec.get("pool") or "solo")
+    leeks = {int(k): v for k, v in data["leeks"].items()}
+    ids = ([p["leek"] for p in data["panels"].get("solo", [])] if pool == "solo"
+           else [i for p in data["panels"].get(pool, []) for i in p["leeks"]])
+    seen: set[int] = set()
+    builds = []
+    for i in ids:
+        if i in leeks and i not in seen:
+            seen.add(i)
+            builds.append({**leeks[i], "source": leeks[i].get("source", f"ladder:{pool}")})
+    return {"date": data.get("date", NOT_RECORDED), "cores": rec.get("cores"), "ram": rec.get("ram"),
+            "leeks": builds, "source": f"{pool} ladder panel"}
 
 
 def fight_format(rec: Mapping[str, Any]) -> tuple[str, bool]:
@@ -129,6 +153,8 @@ def roster_summary(rec_or_roster: Mapping[str, Any] | None) -> dict | None:
     if roster is not None and "leeks" not in roster:
         roster = roster_of(roster)
     leeks = (roster or {}).get("leeks") or []
+    if isinstance(leeks, Mapping):
+        leeks = list(leeks.values())
     if not leeks:
         return None
     return {

@@ -126,7 +126,7 @@ def _held_out(panel: dict) -> dict:
             rosters.append(rp)
             seen |= {b["id"] for b in json.loads(Path(rp).read_text()).get("leeks", [])}
     overlap = len(ids & seen)
-    return {"builds": len(ids), "overlap": overlap, "rosters": rosters, "held_out": overlap == 0}
+    return {"builds": len(ids), "overlap": overlap, "rosters": rosters, "held_out": L.held_out_verdict(len(ids), overlap)}
 
 
 def _pairs(jobs, fights) -> dict[int, list[str]]:

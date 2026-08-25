@@ -667,7 +667,9 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
         '<b>bootstrapped by matchup</b> &mdash; whole build matchups are drawn with replacement, '
         'because that is the unit the panel screen sampled and pairs inside one matchup are not '
         'independent. The older pair-level interval sits under it in grey and is narrower than the '
-        'evidence warrants. <b>Meets rule</b> is the five confirmation criteria, none of which is '
+        'evidence warrants. Once a <b>held-out</b> bench exists, only held-out benches are rated: a bench '
+        'on the fitted panel asks whether the fit fitted, not whether it generalises. '
+        '<b>Meets rule</b> is the five confirmation criteria, none of which is '
         'automatic: status is set by hand.')
     legend = _legend([("interval clears zero (better)", GOOD),
                       ("interval straddles zero (undecided)", SLATE),
@@ -1148,7 +1150,8 @@ def _timeline(records: Mapping[str, list[dict]], panel_effect: bool) -> str:
     progress = []
     for d in dates:
         known = [b for b in benches if b.get("date", "") <= d]
-        ratings = L.rate(known, panel_effect=panel_effect, boot=0)
+        ratings = L.rate(known, panel_effect=panel_effect, boot=0,
+                         held_out_only=bool(L.rating_rows(known, held_out_only=True)))
         best = max([r for k, r in ratings.items() if k != L.REFERENCE], key=lambda r: r.rating, default=None)
         progress.append((d, best.rating if best else 0.0, best.version if best else "-"))
 
@@ -2086,7 +2089,10 @@ def build_html(panel_effect: bool = True, boot: int = 200) -> str:
     benches = sorted(records["bench"], key=lambda b: (b.get("date", ""), b["id"]))
     # A bench names its panel by file path; the panel record is what has an id.
     panel_ids = {str(p.get("path", "")): p["id"] for p in records["panel"]}
-    ratings = L.rate(benches, panel_effect=panel_effect, boot=boot)
+    # Once any held-out bench exists the leaderboard rates on those alone; the
+    # benches on fitted panels stay listed but carry no rating weight.
+    held_out_rated = bool(L.rating_rows(benches, held_out_only=True))
+    ratings = L.rate(benches, panel_effect=panel_effect, boot=boot, held_out_only=held_out_rated)
     rules = {name: L.meets_rule(name, benches, ratings) for name in versions if name != L.REFERENCE}
     data_dir = get_paths().data_dir
 

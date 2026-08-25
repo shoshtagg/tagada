@@ -339,6 +339,17 @@ def bench_stats(bench: Mapping[str, Any], boot: int = BOOT_MATCHUP,
     return out
 
 
+# A panel counts as held out when at most this share of its builds also sit in
+# a roster the weights were fitted on. Zero is the ideal; the ladder panels
+# reach the top few garden opponents by construction, and two builds in fifty
+# do not turn a generalisation test back into a fitting check.
+HELD_OUT_MAX_OVERLAP = 0.10
+
+
+def held_out_verdict(builds: int, overlap: int) -> bool:
+    return builds > 0 and overlap / builds <= HELD_OUT_MAX_OVERLAP
+
+
 def held_out_of(bench: Mapping[str, Any]) -> dict | None:
     """Whether a bench's panel is held out of the rosters the fits were made on.
 
@@ -349,7 +360,9 @@ def held_out_of(bench: Mapping[str, Any]) -> dict | None:
     """
     recorded = bench.get("held_out")
     if isinstance(recorded, Mapping):
-        return {**recorded, "recorded": True}
+        # Re-judge the recorded counts: the threshold is the ledger's, not the record's.
+        return {**recorded, "held_out": held_out_verdict(int(recorded.get("builds") or 0), int(recorded.get("overlap") or 0)),
+                "recorded": True}
     panel = _read_json(str(bench.get("panel") or ""))
     if not panel or not panel.get("matchups"):
         return None
@@ -367,7 +380,7 @@ def held_out_of(bench: Mapping[str, Any]) -> dict | None:
         seen |= {int(b["id"]) for b in roster.get("leeks", []) if "id" in b}
     overlap = len(ids & seen)
     return {"builds": len(ids), "overlap": overlap, "rosters": rosters,
-            "held_out": overlap == 0, "recorded": False}
+            "held_out": held_out_verdict(len(ids), overlap), "recorded": False}
 
 
 def _read_json(path: str) -> dict | None:
@@ -415,11 +428,14 @@ class Rating:
         return f"Rating({self.version}, {self.rating:+.3f}, {self.ci}, n={self.n_discordant})"
 
 
-def rating_rows(benches: Sequence[Mapping[str, Any]] | None = None) -> list[dict]:
-    """The pre-registered benches that carry evidence, reduced to BT trials."""
+def rating_rows(benches: Sequence[Mapping[str, Any]] | None = None, held_out_only: bool = False) -> list[dict]:
+    """The pre-registered benches that carry evidence, reduced to BT trials.
+    `held_out_only` drops benches on a panel the weights were fitted on."""
     rows = []
     for b in (benches if benches is not None else load_records("bench")):
         if not b.get("preregistered"):
+            continue
+        if held_out_only and not (held_out_of(b) or {}).get("held_out"):
             continue
         totals = b.get("totals") or {}
         sa, sb = int(totals.get("sweep_a", 0)), int(totals.get("sweep_b", 0))
@@ -520,7 +536,7 @@ def _boot_ci(rows: Sequence[Mapping[str, Any]], versions: Sequence[str], panels:
 
 
 def rate(benches: Sequence[Mapping[str, Any]] | None = None, panel_effect: bool = True,
-         boot: int = 200, l2: float = 1e-3, rng_seed: int = 0) -> dict[str, Rating]:
+         boot: int = 200, l2: float = 1e-3, rng_seed: int = 0, held_out_only: bool = False) -> dict[str, Rating]:
     """Bradley-Terry ratings vs the reference, with a 90% bootstrap interval.
 
     The headline interval bootstraps **by matchup**: a bench's ten matchups are
@@ -531,7 +547,7 @@ def rate(benches: Sequence[Mapping[str, Any]] | None = None, panel_effect: bool 
 
     Panel effects are unchanged: one dummy per panel but the busiest, pinned.
     """
-    rows = rating_rows(benches)
+    rows = rating_rows(benches, held_out_only)
     versions = sorted(({r["a"] for r in rows} | {r["b"] for r in rows}) - {REFERENCE})
     if not rows or not versions:
         return {}
@@ -574,6 +590,16 @@ CONFIRMATION_RULE = {
     "max_ops_over_95": 0.1,          # share of the candidate's turns that reached 95% of the op budget
     "max_error_ratio": 1.5,          # (candidate errors + 1) / (opponent errors + 1): no new crash source
 }
+
+
+_HELD_OUT_RATINGS: dict[tuple, dict[str, Rating]] = {}
+
+
+def _held_out_ratings(records: Sequence[Mapping[str, Any]]) -> dict[str, Rating]:
+    key = tuple(sorted(b["id"] for b in records))
+    if key not in _HELD_OUT_RATINGS:
+        _HELD_OUT_RATINGS[key] = rate(records, held_out_only=True)
+    return _HELD_OUT_RATINGS[key]
 
 
 def _search_intact(version: str, benches: Sequence[Mapping[str, Any]]) -> dict:
@@ -635,24 +661,37 @@ def meets_rule(version: str, benches: Sequence[Mapping[str, Any]] | None = None,
                     else (f"none of the {len(mine)} bench{'es' if len(mine) != 1 else ''} on this "
                           "version was pre-registered")}
 
-    held = next((h for h in (held_out_of(b) for b in prereg or mine) if h), None)
-    if held is None:
+    helds = [(b, held_out_of(b)) for b in (prereg or mine)]
+    helds = [(b, h) for b, h in helds if h]
+    if not helds:
         crit["held_out"] = {"pass": False, "evidence": "no panel file to check the builds against"}
     else:
-        src = "recorded" if held.get("recorded") else "derived from the panel and corpus files"
+        # One held-out bench is what the criterion asks for; the others are named.
+        good = [(b, h) for b, h in helds if h["held_out"]]
+        words = "; ".join(f"{b['id']}: {h['overlap']} of {h['builds']} panel builds in a fitted roster"
+                          f"{'' if h.get('recorded') else ' (derived)'}" for b, h in helds)
         crit["held_out"] = {
-            "pass": bool(held["held_out"]),
-            "evidence": (f"{held['overlap']} of {held['builds']} panel builds also sit in a roster the "
-                         f"weights were fitted on ({src})")}
+            "pass": bool(good),
+            "evidence": (f"{len(good)} of {len(helds)} benches on a held-out panel "
+                         f"(at most {HELD_OUT_MAX_OVERLAP:.0%} overlap): {words}")}
 
-    r = (ratings or {}).get(version) if ratings is not None else rate(records).get(version)
+    # The interval that counts is the one on held-out benches: a bench on the
+    # fitted panel asks whether the fit fitted. Fall back to every bench (and
+    # say so) only while no held-out one exists.
+    held_prereg = [b for b in prereg if (held_out_of(b) or {}).get("held_out")]
+    if held_prereg:
+        r = _held_out_ratings(records).get(version)
+        scope = f"{len(held_prereg)} held-out bench{'es' if len(held_prereg) != 1 else ''} only"
+    else:
+        r = (ratings or {}).get(version) if ratings is not None else rate(records).get(version)
+        scope = "no held-out bench: every pre-registered bench"
     if r is None:
         crit["clustered_ci_clears_zero"] = {"pass": False, "evidence": "unrated"}
     else:
         lo, hi = r.ci
         crit["clustered_ci_clears_zero"] = {
             "pass": lo > 0 or hi < 0,
-            "evidence": f"clustered 90% interval [{lo:+.3f}, {hi:+.3f}] over {r.n_matchups} matchups"}
+            "evidence": f"clustered 90% interval [{lo:+.3f}, {hi:+.3f}] over {r.n_matchups} matchups ({scope})"}
 
     crit["search_intact"] = _search_intact(version, prereg or mine)
 
@@ -774,7 +813,10 @@ def _print_rule(name: str, report: Mapping[str, Any]) -> None:
 
 def cmd_rate(args) -> None:
     benches = load_records("bench")
-    ratings = rate(benches, panel_effect=not args.no_panel_effect, boot=args.boot)
+    held_out_only = bool(rating_rows(benches, held_out_only=True))
+    ratings = rate(benches, panel_effect=not args.no_panel_effect, boot=args.boot, held_out_only=held_out_only)
+    if held_out_only:
+        print("rated on held-out benches only (benches on a fitted panel are listed, not rated)", file=sys.stderr)
     if not ratings:
         print("no pre-registered bench records yet", file=sys.stderr)
         return
