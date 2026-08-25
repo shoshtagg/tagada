@@ -1,0 +1,180 @@
+"""
+Paired bench on roster builds, with a screened panel so the test has power.
+
+`src.tools.aibench` showed that only *discordant* seed pairs (the same AI
+wins from both seats) carry evidence, and the last verdicts sat on 20 useful
+pairs out of 240: on that panel the seat decided 91% of pairs. Power comes
+from choosing matchups where the AI's weights change outcomes, so:
+
+    # 1. screen: on each candidate matchup, play the current AI against a
+    #    weight-randomised copy of itself; keep the matchups with the most
+    #    discordant pairs.
+    python -m src.tuning.bench screen --roster data/roster.json --pairs 40 --seeds 10 --out data/panel.json
+
+    # 2. run: candidate AI (A) against the current one (B) on that panel.
+    python -m src.tuning.bench run --panel data/panel.json --ai-a .cache/variants/v-.../main --seeds 30
+
+A matchup is a pair of roster builds. Each seed is played twice with the AIs
+swapped between the builds (aibench's orientation scheme); a pair is a sweep
+when the same AI wins both. The verdict is the exact binomial on sweeps.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+from src.common.errors import TagadAIError
+from src.localfight.batch import GeneratorPool
+from src.tools.aibench import Fight, binom_exact_two_sided, measure
+from src.tools.localfight import build_scenario, link_ai_tree
+from src.tuning import roster as R
+from src.tuning.perturb import probe_ai
+
+CURRENT_AI = "tagadalive/main"
+
+
+def _label(b: dict) -> str:
+    return f"{b['name']}#{b['id']}"
+
+
+def _jobs(roster: dict, matchups: list[tuple[dict, dict]], ai_a: str, ai_b: str, seeds: int,
+          first_seed: int, turns: int):
+    """(matchup index, seed, a_slot, scenario json) for both orientations of every seed."""
+    out = []
+    for m, (ba, bb) in enumerate(matchups):
+        for a_slot, (ai1, ai2) in enumerate(((ai_a, ai_b), (ai_b, ai_a))):
+            for s in range(seeds):
+                ents = [R.entity(roster, ba, 1, ai1), R.entity(roster, bb, 2, ai2)]
+                if ents[0]["id"] == ents[1]["id"]:
+                    ents[1]["id"] += 1
+                out.append((m, first_seed + s, a_slot, json.dumps(build_scenario(ents, first_seed + s, turns))))
+    return out
+
+
+def _play(jobs, workers: int | None) -> list[Fight | None]:
+    with GeneratorPool(workers=workers) as gen:
+        def progress(done, total):
+            print(f"\r  {done}/{total} fights", end="", file=sys.stderr)
+        results = gen.map([j[3] for j in jobs], progress=progress)
+    print(file=sys.stderr)
+    return [measure(r) if r is not None else None for r in results]
+
+
+def _pairs(jobs, fights) -> dict[int, list[str]]:
+    """Per matchup, the verdict of every seed pair: sweep_A, sweep_B or split."""
+    by = defaultdict(dict)
+    for (m, seed, a_slot, _), f in zip(jobs, fights):
+        if f is not None:
+            by[(m, seed)][a_slot] = f
+    verdicts: dict[int, list[str]] = defaultdict(list)
+    for (m, seed), fs in sorted(by.items()):
+        if len(fs) != 2:
+            continue
+        a_wins = [fs[0].winner == 0, fs[1].winner == 1]
+        b_wins = [fs[0].winner == 1, fs[1].winner == 0]
+        verdicts[m].append("sweep_A" if all(a_wins) else "sweep_B" if all(b_wins) else "split")
+    return verdicts
+
+
+def screen(roster_path: Path, pairs: int, seeds: int, first_seed: int, turns: int, jobs: int | None,
+           out: Path, rng_seed: int, log_range: float | None, keep: int) -> None:
+    roster = R.load(roster_path)
+    rng = random.Random(rng_seed)
+    matchups = [tuple(rng.sample(roster["leeks"], 2)) for _ in range(pairs)]
+    noisy = probe_ai(log_range)
+    link_ai_tree(CURRENT_AI)
+    print(f"{pairs} matchups x {seeds} seeds x 2: current AI vs randomised copy {noisy}", file=sys.stderr)
+    js = _jobs(roster, matchups, CURRENT_AI, noisy, seeds, first_seed, turns)
+    verdicts = _pairs(js, _play(js, jobs))
+    rows = []
+    for m, (ba, bb) in enumerate(matchups):
+        v = verdicts.get(m, [])
+        disc = sum(1 for x in v if x != "split")
+        rows.append({"a": _label(ba), "b": _label(bb), "a_id": ba["id"], "b_id": bb["id"],
+                     "pairs": len(v), "discordant": disc,
+                     "sweep_current": v.count("sweep_A"), "sweep_noisy": v.count("sweep_B"),
+                     "rate": disc / len(v) if v else 0.0})
+    rows.sort(key=lambda r: -r["rate"])
+    total = sum(r["pairs"] for r in rows)
+    disc = sum(r["discordant"] for r in rows)
+    print(f"all matchups: {disc}/{total} discordant pairs ({disc / total:.0%})" if total else "no pairs", file=sys.stderr)
+    print(f"{'matchup':58s} {'pairs':>5s} {'disc':>5s} {'cur':>4s} {'noisy':>5s}  rate")
+    for r in rows:
+        print(f"{r['a'] + ' vs ' + r['b']:58s} {r['pairs']:5d} {r['discordant']:5d} {r['sweep_current']:4d} {r['sweep_noisy']:5d}  {r['rate']:.0%}")
+    kept = rows[:keep]
+    kd = sum(r["discordant"] for r in kept)
+    kp = sum(r["pairs"] for r in kept)
+    print(f"kept top {len(kept)}: {kd}/{kp} discordant ({kd / kp:.0%})" if kp else "", file=sys.stderr)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"roster": str(roster_path), "screen": {"seeds": seeds, "first_seed": first_seed,
+                               "noisy_ai": noisy}, "matchups": kept, "all": rows}, indent=1))
+    print(f"-> {out}", file=sys.stderr)
+
+
+def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, turns: int,
+        jobs: int | None, alpha: float) -> dict:
+    panel = json.loads(panel_path.read_text())
+    roster = R.load(Path(panel["roster"]))
+    by_id = {b["id"]: b for b in roster["leeks"]}
+    matchups = [(by_id[m["a_id"]], by_id[m["b_id"]]) for m in panel["matchups"]]
+    for ai in {ai_a, ai_b}:
+        link_ai_tree(ai)
+    print(f"A = {ai_a}  B = {ai_b}  {len(matchups)} matchups x {seeds} seeds x 2", file=sys.stderr)
+    js = _jobs(roster, matchups, ai_a, ai_b, seeds, first_seed, turns)
+    verdicts = _pairs(js, _play(js, jobs))
+    sa = sum(v.count("sweep_A") for v in verdicts.values())
+    sb = sum(v.count("sweep_B") for v in verdicts.values())
+    n = sum(len(v) for v in verdicts.values())
+    p = binom_exact_two_sided(sa, sb)
+    print(f"{'matchup':58s} {'pairs':>5s} {'A':>3s} {'B':>3s} split")
+    for m, (ba, bb) in enumerate(matchups):
+        v = verdicts.get(m, [])
+        print(f"{_label(ba) + ' vs ' + _label(bb):58s} {len(v):5d} {v.count('sweep_A'):3d} {v.count('sweep_B'):3d} {v.count('split'):5d}")
+    verdict = ("A better" if sa > sb else "B better") if p < alpha else "no difference shown"
+    print(f"pairs {n}  sweeps A {sa}  sweeps B {sb}  split {n - sa - sb}  p = {p:.3f}  -> {verdict}")
+    return {"pairs": n, "sweep_A": sa, "sweep_B": sb, "p": p, "verdict": verdict}
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    s = sub.add_parser("screen", help="rank roster matchups by discordance against a randomised copy")
+    s.add_argument("--roster", type=Path, required=True)
+    s.add_argument("--pairs", type=int, default=40, help="random build pairs to screen")
+    s.add_argument("--seeds", type=int, default=10)
+    s.add_argument("--first-seed", type=int, default=10001)
+    s.add_argument("--turns", type=int, default=64)
+    s.add_argument("--jobs", type=int, default=None)
+    s.add_argument("--out", type=Path, default=Path("data/panel.json"))
+    s.add_argument("--rng-seed", type=int, default=0)
+    s.add_argument("--log-range", type=float, default=None)
+    s.add_argument("--keep", type=int, default=10, help="matchups to keep in the panel")
+    r = sub.add_parser("run", help="candidate A vs baseline B on a screened panel")
+    r.add_argument("--panel", type=Path, default=Path("data/panel.json"))
+    r.add_argument("--ai-a", required=True)
+    r.add_argument("--ai-b", default=CURRENT_AI)
+    r.add_argument("--seeds", type=int, default=30)
+    r.add_argument("--first-seed", type=int, default=20001, help="disjoint from the screen's seeds")
+    r.add_argument("--turns", type=int, default=64)
+    r.add_argument("--jobs", type=int, default=None)
+    r.add_argument("--alpha", type=float, default=0.05)
+    args = ap.parse_args()
+    try:
+        if args.cmd == "screen":
+            screen(args.roster, args.pairs, args.seeds, args.first_seed, args.turns, args.jobs, args.out,
+                   args.rng_seed, args.log_range, args.keep)
+        else:
+            run(args.panel, args.ai_a, args.ai_b, args.seeds, args.first_seed, args.turns, args.jobs, args.alpha)
+    except TagadAIError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
