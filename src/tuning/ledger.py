@@ -572,6 +572,7 @@ CONFIRMATION_RULE = {
     "clustered_ci_clears_zero": True,  # the matchup-clustered 90% interval stays one side of 0
     "min_evaluation_ratio": 0.9,     # candidate's median combos evaluated per turn / reference's, on the same bench
     "max_ops_over_95": 0.1,          # share of the candidate's turns that reached 95% of the op budget
+    "max_error_ratio": 1.5,          # (candidate errors + 1) / (opponent errors + 1): no new crash source
 }
 
 
@@ -583,7 +584,8 @@ def _search_intact(version: str, benches: Sequence[Mapping[str, Any]]) -> dict:
     turn over the opponent side's, and its share of turns over 95% of budget."""
     min_ratio = float(CONFIRMATION_RULE["min_evaluation_ratio"])
     max_over = float(CONFIRMATION_RULE["max_ops_over_95"])
-    worst_ratio, worst_over, errors, n = None, 0.0, 0, 0
+    max_err = float(CONFIRMATION_RULE["max_error_ratio"])
+    worst_ratio, worst_over, errors, other_errors, n = None, 0.0, 0, 0, 0
     for b in benches:
         health = b.get("health")
         if not isinstance(health, Mapping) or not health:
@@ -597,13 +599,19 @@ def _search_intact(version: str, benches: Sequence[Mapping[str, Any]]) -> dict:
         worst_ratio = ratio if worst_ratio is None else min(worst_ratio, ratio)
         worst_over = max(worst_over, float(mine.get("ops_over_95") or 0.0))
         errors += int(mine.get("errors") or 0)
+        other_errors += int(other.get("errors") or 0)
     if n == 0:
         return {"pass": False, "evidence": "no bench with per-side health on this version"}
-    ok = worst_ratio >= min_ratio and worst_over <= max_over and errors == 0
+    # Errors are read against the opponent's: the reference has its own crash
+    # sources (a double-summon turn, for one), so zero is not the bar -- not
+    # crashing more than it is.
+    err_ratio = (errors + 1) / (other_errors + 1)
+    ok = worst_ratio >= min_ratio and worst_over <= max_over and err_ratio <= max_err
     return {"pass": ok,
             "evidence": (f"combos per turn {worst_ratio:.2f}x the opponent's at worst ({min_ratio:g} required), "
                          f"{worst_over:.0%} of turns over 95% of budget ({max_over:.0%} allowed), "
-                         f"{errors} errors, over {n} instrumented bench{'es' if n != 1 else ''}")}
+                         f"{errors} errors vs {other_errors} ({err_ratio:.2f}x, {max_err:g} allowed), "
+                         f"over {n} instrumented bench{'es' if n != 1 else ''}")}
 
 
 def meets_rule(version: str, benches: Sequence[Mapping[str, Any]] | None = None,

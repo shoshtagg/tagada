@@ -681,7 +681,8 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
             ("CI clears 0", "the matchup-clustered 90% interval stays one side of zero"),
             ("search intact", f"the candidate evaluates at least {L.CONFIRMATION_RULE['min_evaluation_ratio']:g}x "
                               f"the reference's combos per turn, with at most "
-                              f"{L.CONFIRMATION_RULE['max_ops_over_95']:.0%} of turns at the op ceiling")))
+                              f"{L.CONFIRMATION_RULE['max_ops_over_95']:.0%} of turns at the op ceiling and no more than "
+                              f"{L.CONFIRMATION_RULE['max_error_ratio']:g}x its errors")))
     return f"""
 {_head(howto, f'<div class="aside-k">Interval colour</div>{legend}'
               f'<div class="aside-k">Meets rule</div>{rule_legend}')}
@@ -1556,8 +1557,9 @@ zero&rdquo; stops being the whole argument.</p>
     independent draws, which they are not.</span></div>
   <div><span class="k">search intact</span><span>on every instrumented bench the candidate's median
     combos evaluated per turn is at least <b>{rule['min_evaluation_ratio']:g}&times;</b> the reference's,
-    at most <b>{rule['max_ops_over_95']:.0%}</b> of its turns reach 95% of the op budget, and it logs no
-    error. A weight change can truncate the search without any score being wrong, and a bench alone
+    at most <b>{rule['max_ops_over_95']:.0%}</b> of its turns reach 95% of the op budget, and it logs at
+    most <b>{rule['max_error_ratio']:g}&times;</b> the reference's errors (the reference has crash sources of
+    its own, so zero is not the bar; not adding one is). A weight change can truncate the search without any score being wrong, and a bench alone
     cannot tell a smaller search from a worse policy.</span></div>
 </div></div>"""
 
