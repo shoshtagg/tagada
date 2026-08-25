@@ -122,11 +122,11 @@ kept). Variants: `v-5d764fc03f13` (full candidate), `v-e5e13846d18a` (TP only).
 
 ### Open
 
-- [ ] **Version ledger + dashboard** (decided 2026-08-25, see §4): register
-      the confirmed candidate (`v-5d764fc03f13`: TP 80, HPTIME 0.5,
-      RELSHIELD 3) and the TP-only one (`v-e5e13846d18a`) as named versions;
-      every bench/fit appends to a ledger; a static dashboard renders ratings
-      vs the reference. Nothing ships.
+- [x] **Version ledger + dashboard** (2026-08-25): `src/tuning/ledger.py`
+      (versions in `data/versions/`, records in `data/ledger/`, Bradley-Terry
+      rating from pre-registered benches) and `src/tuning/dashboard.py` ->
+      `data/dashboard.html`. `v001-tp80-hpt05-rel3` confirmed at +0.553
+      [+0.258, +0.843]; `v002-tp80` piloted. Nothing ships.
 - [ ] **Second round of dice** centred on the candidate, on the ladder panel:
       the TP response is a straight slope up to x3, so the optimum is not
       located yet; HPTIME and RELSHIELD likewise. `perturb collect` needs a
@@ -151,6 +151,14 @@ kept). Variants: `v-5d764fc03f13` (full candidate), `v-e5e13846d18a` (TP only).
 - [ ] `tagadalive/TODO.md` §1.5 before fitting anything that touches
       `ALLY_CANDIE_MODIFIER`: the ally-in-danger boost only reaches mid-turn
       summons today.
+- [ ] **Opponents are versions of tagadalive only** (decided 2026-08-25): no
+      foreign AI in the pool. Later, a way to test the best versions on
+      leekwars.com against other players — the live A/B account is the tool
+      for that (one account runs a version, the others the reference;
+      compare talent/ratio over a fixed window).
+- [ ] **Multi-format acceptance**: a version passes only with a solo gain
+      AND non-inferiority in farmer (4v4) and team (6v6) benches on the
+      ladder panels (tolerated loss to be set; it fixes the fight budget).
 - [ ] *(low)* Fresh 301 solo scrape for a temporal check: which coefficients
       move with the meta.
 - [ ] *(later)* Farmer and team fights: same machinery, plus bulb rows and
