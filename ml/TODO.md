@@ -92,24 +92,43 @@ replayed): `data/danger_20260824_*.csv`, `data/danger_after_*.csv`.
 
 ## 2. Tuning harness — active
 
-**Where it stands (2026-08-25).** Fights are 8x cheaper, the eval's base row
-is validated on 12k real fights, and the state-based fit has hit its ceiling:
-what it measures (the value of *having* a stat) is not what the eval applies
-(the value of *changing* it). Next is the delta dump and a bench panel with
-power. Details of how each result was obtained are in §4 and the carnet.
+**Where it stands (2026-08-25, evening).** The state fit hit its ceiling (it
+measures the value of *having* a stat, and every recorded state or move of a
+deterministic policy is a function of the situation). The way past it is
+randomisation: `src/tuning/perturb.py` plays fights in which every
+ENTITY_LEEK coefficient is multiplied by its own log-uniform factor in
+[1/3, 3], then regresses the outcome on own-minus-enemy log factors. 6,000
+roster fights gave three robust directions — **TP up, HPTIME down, RELSHIELD
+down** — and a candidate (TP 80, HPTIME 0.5, RELSHIELD 3) that a
+pre-registered 700-pair bench confirmed at p = 0.001. Carnet lesson 6.
 
-Tools: `src/tuning/` — `variant` (rewrite constants into a playable copy),
-`texel` (probe corpus + logistic fit), `roster` (real builds), `replay`
-(site fights -> states). `src/localfight/batch.py` runs the generator.
+Tools: `src/tuning/` — `probes` (experiment code as patches; tagadalive is
+never edited), `variant` (constants + patches into a playable copy), `texel`
+(state corpus + logistic fit), `perturb` (randomised-weight corpus + causal
+fit, `--curvature` for peaks), `bench` (`screen` a panel by discordance
+against the randomised copy, `run` a candidate on it), `roster`, `replay`.
+`src/localfight/batch.py` runs the generator.
+
+Datasets: `data/perturb_20260825.csv` (6,000 fights, 12,000 factor rows),
+`data/panel_20260825.json` (screened panel: 40 matchups x 10 seeds, top 10
+kept). Variants: `v-5d764fc03f13` (full candidate), `v-e5e13846d18a` (TP only).
 
 ### Open
 
-- [ ] **Delta dump** (§2.1): record what each *chosen combo* changes, not the
-      state, and fit on that. Needs surplus cores: the AI saturates its op
-      budget, so a dump that costs ops truncates the search it records.
-- [ ] **Bench panel with power**: on the current panel 91% of seed-pairs are
-      decided by the seat. Play each candidate matchup on the current tree vs
-      itself, keep the matchups with the highest discordance.
+- [ ] **Ship or not** the confirmed candidate: `EntityCoefs` ENTITY_LEEK
+      TP 40 -> 80, HPTIME 1.0 -> 0.5, RELSHIELD 6.0 -> 3.0. Confirmed on the
+      screened solo panel only (8 of 10 matchups lean its way, 2 against).
+      Farmer/team fights and bosses untested.
+- [ ] **Second round of dice** centred on the candidate: the TP response is a
+      straight slope up to x3, so the optimum is not located yet; HPTIME and
+      RELSHIELD likewise. Rerun `perturb collect` from the candidate tree
+      (`materialize` the candidate, then patch) and refit.
+- [ ] **Other rows and scalars**: same method for the bulb rows, the danger
+      weights (`W_DANGER_*`) and `KILL_VALUE`, which the leek row cannot see.
+      `probes.PERTURB_BLOCK` scales one map; scalars need a second block.
+- [ ] **Screen honestly**: a top-10-of-40 screen on 10 seeds promised 31%
+      discordance and delivered 19–24% on fresh seeds (winner's curse). Either
+      screen on more seeds or shrink the estimate before sizing a bench.
 - [ ] **Evaluation-count gate** (§2.3): `turn_stats` records ops and
       ComboExplorer evaluations per turn; the gate that rejects a candidate
       that thinks less is not written. A weight change can truncate the
@@ -117,12 +136,10 @@ Tools: `src/tuning/` — `variant` (rewrite constants into a playable copy),
 - [ ] **Modifier scales** (§2.4): `getChipReadyModifier` reaches x17 where
       its siblings clamp near [0.5, 1.5], all in the same `base *=` chain
       (`Scoring:307/314`). Fit an exponent per modifier rather than compress
-      by hand; record any bound the tuner respects here first.
+      by hand; the dice can do this once the modifiers are exposed as constants.
 - [ ] `tagadalive/TODO.md` §1.5 before fitting anything that touches
       `ALLY_CANDIE_MODIFIER`: the ally-in-danger boost only reaches mid-turn
       summons today.
-- [ ] Shields and base stats need deltas or "quiet" states: in a state they
-      are reactions (a shield up means under attack).
 - [ ] *(low)* Fresh 301 solo scrape for a temporal check: which coefficients
       move with the meta.
 - [ ] *(later)* Farmer and team fights: same machinery, plus bulb rows and
@@ -131,54 +148,50 @@ Tools: `src/tuning/` — `variant` (rewrite constants into a playable copy),
 ### Superseded
 
 - SPSA / CMA-ES over the 178 constants (old §2.2): one paired evaluation is
-  ~1,300 fights; thousands of them are not a plan. Fit on recorded data,
-  bench only to validate.
+  ~1,300 fights; thousands of them are not a plan. The randomised-weight fit
+  (§2) keeps the idea and drops the cost: every fight informs every
+  coefficient at once.
+- **Delta dump** (fit on what each chosen move changes): a deterministic
+  policy's deltas are as much a function of the situation as its states, so
+  the confound survives. Replaced by randomisation.
+- **State-based Texel fit as the tuner**: validated the hand row (§4) and
+  cannot go further; kept as the cheap external check against site fights.
 
 ## 3. Carnet
 
-Public journal, now a blog: `ideesnoires.fr/leekwars/carnet/` lists the
-entries, each entry lives at `/carnet/<numeral>/`. Source:
-`~/Desktop/ideesnoires/leekwars/carnet/`, deployed with `leekwars/deploy.sh`
-(rsync + chown, no service restart).
+Public lessons: `ideesnoires.fr/leekwars/carnet/` (index), one lesson per
+slug. Source: `~/Desktop/ideesnoires/leekwars/carnet/<slug>/index.html`,
+deployed with `leekwars/deploy.sh` (rsync + chown, no service restart). Not a
+git repo; the retired pages are archived in `leekwars-attic/`.
 
-Articles I and II are published as **illustrated bullet plans, not finished
-prose** — deliberate, the prose gets written over them.
+Rewritten 2026-08-25 as five short English lessons for a junior dev, each
+built as why → how → one verified code snippet → one table from the project →
+takeaways, ~700 words (lesson 2 ~1,400). Only notions the current pipeline
+depends on survived; the danger-model measurement, the NNUE/op-budget
+arithmetic and the JIT/JVM work were dropped (no new information, or not
+stats/ML). The old `/i/`, `/ii/`, `/iii/` redirect.
 
-- [ ] **Article I** — "Où branche-t-on un réseau sur un poireau ?"
-      (`/carnet/i/`). Write the prose over the plan. The plan already carries
-      the correction that prompted the rewrite: the article had said Stockfish
-      *"fonctionne pareil"*. The shape is shared (search + eval), the depth is
-      not — `tagadalive` has **no lookahead beyond the current turn**, so the
-      whole future lives inside the single-turn eval (`turnsLeft`,
-      `durationMitigation`, `getEffectiveDuration`, turn-order modifiers, danger
-      and threat maps). That is why the eval carries so much strategy, and
-      therefore why tuning it is the whole project.
-- [ ] **Article II** — "La seule chose que mon IA prédit vraiment"
-      (`/carnet/ii/`). Write the prose over the plan.
-- [x] **Article III** — "Huit fois plus de combats, et une idée volée aux
-      échecs" (`/carnet/iii/`). Bullet plan: throughput, Texel, the site
-      corpus, the bench verdict.
-- [ ] **Article IV** — "Le banc d'essai". Not started. Article II ends on the
-      noise floor, which is exactly what this one is about.
-
-Material on hand for IV:
-- **The forced-50% artifact.** `aibench` returned exactly 50%, every time.
-  Cause, read out of the generator source: `StartOrder.compute` draws turn
-  order weighted only by `frequency`, and consumes the same RNG values in
-  both orientations — so on a mirrored build, identical AIs are *forced*
-  to 1W-1L per seed. A benchmark that cannot report anything but a tie.
-  Good opening: the instrument was broken in a way that looked like a
-  perfectly clean result.
-- **Seed pairs and McNemar.** Why paired seeds, why only discordant pairs
-  carry information, and why this is the right test.
-- **Sampling noise vs replication noise.** Same seed reproduces; different
-  seeds do not. These are two different uncertainties and conflating them
-  is how people talk themselves into fake improvements.
-- **The unpaired-run trap, from §1** — and the paired-prefix trick that gets a
-  signal out of it anyway.
-- **The 1.1% damage metric** — and why we are not tuning on it.
-
----
+- [x] **1 · One fight is one noisy bit** (`/signal/`): win/loss as the only
+      ground truth, seeds, binomial sample size (~200 decisive), seed pairs and
+      discordant pairs, unpaired-run noise floor (5 points).
+- [x] **2 · Learning weights without replaying** (`/regression/`): why base
+      stats first, states + labels, logistic regression, log loss vs accuracy,
+      identity leak → ablation → fixed effects.
+- [x] **3 · What a state cannot tell you** (`/state/`): collinearity (HP max),
+      reaction features (shields, cooldowns, position), state value vs move
+      value → the delta dump.
+- [x] **4 · How much to trust a weight** (`/intervals/`): one vote per fight,
+      bootstrap by fight, 90% intervals, hand vs mine vs site table, MP 54 vs
+      102 disjoint, accuracy by turn slice.
+- [x] **5 · Predicting is not playing** (`/bench/`): paired bench, sweeps vs
+      shared pairs, McNemar (p 0.52 / 0.82), power (20 useful pairs of 240) →
+      discordance-chosen panel.
+- [x] **6 · Roll the dice, then regress** (`/dice/`): confounders, the
+      randomised experiment, log-uniform factors on both sides, the fit table
+      (TP up, HPTIME/RELSHIELD/AGI down, KILL at its peak), pilot -> power ->
+      confirmatory bench (108–62, p = 0.001), winner's curse on the screen.
+- [ ] `/state/` ends by promising a delta dump; point it at lesson 6 instead.
+- [ ] Lesson 2 is twice the length of the others; trim if the format settles.
 
 ## 4. Closed decisions
 
@@ -229,6 +242,24 @@ Recorded so they are not re-argued. Detail is in git history and in the carnet.
   240 pairs each, ~20 discordant. Nothing ships. A state coefficient is not
   the delta coefficient the eval applies (MP moves 2.7 per fight); and the
   panel is seat-decided, so the bench had no power.
+- **Probes live outside tagadalive** (2026-08-25). `src/tuning/probes.py`
+  holds the TXL, DNGP and TXP blocks as exact-text patches that `materialize`
+  applies to a throwaway copy; the production tree carries none of them
+  (tagadalive `900b849`).
+- **Randomised-weight fit, 6,000 roster fights** (2026-08-25, build FE,
+  bootstrap by seed pair, factors in [1/3, 3]): TP +0.107 [0.066, 0.166],
+  RELSHIELD -0.093 [-0.148, -0.050], HPTIME -0.092 [-0.148, -0.043], AGI
+  -0.062 [-0.116, -0.020]; fourteen others on zero. All three big ones
+  survive without fixed effects. Curvature flat everywhere except KILL, which
+  peaks at x1.19 of the hand value.
+- **Screened panel** (2026-08-25): 40 random roster matchups x 10 seeds,
+  current vs randomised copy: 10% discordant overall (the old panel's 9%),
+  current sweeps 24–10. Top 10 kept: 31% on the screening seeds, 19–24% on
+  fresh ones.
+- **Bench verdict on the candidate** (TP 80, HPTIME 0.5, RELSHIELD 3): pilot
+  35–21 (p = 0.08, 300 pairs); TP-only 44–30 (p = 0.13); confirmatory,
+  sample size fixed from the pilot, 70 fresh seeds: **108–62 sweeps, 530
+  split, p = 0.001**. First eval change a played bench confirms.
 - **`getChipReadyModifier` clamps to `CHIP_READY_MAX`** (2026-08-23). Ceiling
   20.0 is above the 19.0 a build can reach, so it changed no behaviour — it is
   there so the term saturates instead of running away once fitted.
