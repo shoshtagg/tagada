@@ -26,6 +26,7 @@ Notes:
 import argparse
 import json
 import sys
+from pathlib import Path
 
 from src.common import LeekWarsAPI, load_credentials
 from src.common.config import get_paths
@@ -63,12 +64,51 @@ def link_ai_tree(ai_path: str) -> None:
     if not target.is_dir():
         raise TagadAIError(f"No local AI tree at {paths.root / tree} or {target}")
     if link.is_symlink():
-        if link.readlink() == target or link.resolve() == target:
-            return
-        link.unlink()
+        if link.readlink() != target and link.resolve() != target:
+            link.unlink()
+            link.symlink_to(target)
     elif link.exists():
         raise TagadAIError(f"{link} exists and is not a symlink; remove it first")
-    link.symlink_to(target)
+    else:
+        link.symlink_to(target)
+    _drop_stale_compiled(paths.generator_dir, ai_path, target)
+
+
+def _java_hash(text: str) -> int:
+    h = 0
+    for c in text:
+        h = (31 * h + ord(c)) & 0xFFFFFFFF
+    return h - (1 << 32) if h >= (1 << 31) else h
+
+
+def _drop_stale_compiled(generator_dir: Path, ai_path: str, tree: Path) -> int:
+    """Throw away the generator's compiled classes for `ai_path` when any file of
+    its tree is newer than they are.
+
+    The LeekScript cache names the entry file's classes `ai/AI_<id>*`, `<id>`
+    being the Java hash of the path the generator resolved (its own directory
+    plus the AI path). It invalidates on the entry file's timestamp and its
+    direct includes, and has been seen to miss an edit two includes down
+    (`main -> auto -> Controlers/Fight`): the reference kept playing a class
+    compiled before the fix while every variant, at a fresh path, compiled the
+    fixed tree. Returns the number of files removed.
+    """
+    cache = generator_dir / "ai"
+    if not cache.is_dir():
+        return 0
+    ident = _java_hash(str(generator_dir / ai_path)) & 0xFFFFFFF
+    cls = cache / f"AI_{ident}.class"
+    if not cls.exists():
+        return 0
+    newest = max((f.stat().st_mtime for f in tree.rglob("*") if f.is_file()), default=0.0)
+    if newest <= cls.stat().st_mtime:
+        return 0
+    removed = 0
+    for f in list(cache.glob(f"AI_{ident}.*")) + list(cache.glob(f"AI_{ident}$*")):
+        f.unlink()
+        removed += 1
+    print(f"dropped {removed} stale compiled files of {ai_path} (tree newer than its cache)", file=sys.stderr)
+    return removed
 
 
 def resolve_leeks(api: LeekWarsAPI, wanted: list[str]) -> list[dict]:
