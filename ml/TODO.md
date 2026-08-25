@@ -156,9 +156,16 @@ kept). Variants: `v-5d764fc03f13` (full candidate), `v-e5e13846d18a` (TP only).
       leekwars.com against other players — the live A/B account is the tool
       for that (one account runs a version, the others the reference;
       compare talent/ratio over a fixed window).
-- [ ] **Multi-format acceptance**: a version passes only with a solo gain
-      AND non-inferiority in farmer (4v4) and team (6v6) benches on the
-      ladder panels (tolerated loss to be set; it fixes the fight budget).
+- [ ] **Multi-format acceptance, strict** (2026-08-25): a version is
+      confirmed *per format*. Solo needs a gain (interval clears 0); farmer
+      (4v4) and team (6v6) need non-inferiority with the lower bound above
+      −0.05 logit, on the ladder panels. A version confirmed in one format
+      and not another is kept as a format specialist (status names the
+      format), populates the opponent pool for diversity, and can later be
+      shipped as part of a per-format bundle `{solo, farmer, team}` selected
+      at runtime by fight type through a materialise-time patch — the
+      reference tree still never moves. Farmer/team benches run only for
+      solo-confirmed versions; strict margins make them the costly step.
 - [ ] *(low)* Fresh 301 solo scrape for a temporal check: which coefficients
       move with the meta.
 - [ ] *(later)* Farmer and team fights: same machinery, plus bulb rows and
