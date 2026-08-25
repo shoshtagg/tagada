@@ -190,7 +190,7 @@ stats/ML). The old `/i/`, `/ii/`, `/iii/` redirect.
       randomised experiment, log-uniform factors on both sides, the fit table
       (TP up, HPTIME/RELSHIELD/AGI down, KILL at its peak), pilot -> power ->
       confirmatory bench (108–62, p = 0.001), winner's curse on the screen.
-- [ ] `/state/` ends by promising a delta dump; point it at lesson 6 instead.
+- [x] `/state/` now points at lesson 6 instead of a delta dump.
 - [ ] Lesson 2 is twice the length of the others; trim if the format settles.
 
 ## 4. Closed decisions
