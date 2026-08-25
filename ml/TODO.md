@@ -122,10 +122,11 @@ kept). Variants: `v-5d764fc03f13` (full candidate), `v-e5e13846d18a` (TP only).
 
 ### Open
 
-- [ ] **Ship or not** the confirmed candidate: `EntityCoefs` ENTITY_LEEK
-      TP 40 -> 80, HPTIME 1.0 -> 0.5, RELSHIELD 6.0 -> 3.0. Confirmed on the
-      screened solo panel only (8 of 10 matchups lean its way, 2 against).
-      Farmer/team fights and bosses untested.
+- [ ] **Version ledger + dashboard** (decided 2026-08-25, see §4): register
+      the confirmed candidate (`v-5d764fc03f13`: TP 80, HPTIME 0.5,
+      RELSHIELD 3) and the TP-only one (`v-e5e13846d18a`) as named versions;
+      every bench/fit appends to a ledger; a static dashboard renders ratings
+      vs the reference. Nothing ships.
 - [ ] **Second round of dice** centred on the candidate, on the ladder panel:
       the TP response is a straight slope up to x3, so the optimum is not
       located yet; HPTIME and RELSHIELD likewise. `perturb collect` needs a
@@ -256,6 +257,11 @@ Recorded so they are not re-argued. Detail is in git history and in the carnet.
   240 pairs each, ~20 discordant. Nothing ships. A state coefficient is not
   the delta coefficient the eval applies (MP moves 2.7 per fight); and the
   panel is seat-decided, so the bench had no power.
+- **tagadalive never moves; candidates are versioned, not shipped**
+  (2026-08-25). The reference tree stays the hand-fitted AI every version is
+  measured against. Weight sets live as named, versioned override files
+  (materialised on demand); progress is read from benches against the
+  reference, not from edits to it.
 - **Probes live outside tagadalive** (2026-08-25). `src/tuning/probes.py`
   holds the TXL, DNGP and TXP blocks as exact-text patches that `materialize`
   applies to a throwaway copy; the production tree carries none of them
