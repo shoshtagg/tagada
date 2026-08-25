@@ -122,6 +122,21 @@ kept). Variants: `v-5d764fc03f13` (full candidate), `v-e5e13846d18a` (TP only).
 
 ### Open
 
+- [x] **Protocol review, 2026-08-25 evening** — findings and what changed:
+      (1) the confirmatory bench's p = 0.0005 counted pairs as independent;
+      at the matchup level (10 clusters, one at 25–0 = 23% of sweeps) it is
+      p ≈ 0.02–0.1: v001 back to *piloted*; ratings now cluster-bootstrapped
+      by matchup; confirmation rule = ≥20 matchups, pre-registered, held-out
+      builds, clustered interval clears 0. (2) Fit, screen and bench all used
+      the same 56 builds: `bench screen --pool solo` now draws panels from the
+      ladder file and every bench records `held_out` (the current panel: 19/19
+      overlap). (3) The dice cloud sat far from the reference with both sides
+      noisy: `perturb collect --base v001 --one-sided --log-range 0.336`
+      centres a tight range on a version with the opponent playing it
+      unchanged. (4) TP's effect is magic-only: `fit --by own`. (5) Bundle
+      attribution: `v003-hpt05`, `v004-rel3` registered as single changes.
+      (6) Health (ops, evaluations, errors, draws per side) now recorded on
+      every bench.
 - [x] **Version ledger + dashboard** (2026-08-25): `src/tuning/ledger.py`
       (versions in `data/versions/`, records in `data/ledger/`, Bradley-Terry
       rating from pre-registered benches) and `src/tuning/dashboard.py` ->
