@@ -16,8 +16,11 @@ rebuilds it; the shipped AI never carries a line of this.
 
 from __future__ import annotations
 
-from typing import Mapping
+import re
+from pathlib import Path
+from typing import Mapping, Sequence
 
+from src.common.errors import TagadAIError
 from src.tuning.variant import Patch, Value, materialize
 
 # Every probe hangs its flag under this line of Services/Benchmark ...
@@ -62,6 +65,44 @@ PERTURB_DECL = '\t// Weight-perturbation probe (src/tuning/perturb.py, patched i
 PERTURB_BLOCK = '// Weight-perturbation probe (Benchmark.DEBUG_PERTURB): once per fight, before\n// anything reads the coefficients, scale every ENTITY_LEEK coefficient by its\n// own log-uniform factor and log the factors. Bulbs keep the stock row so the\n// effect belongs to the leek\'s own weights.\nglobal perturbApplied = false\nif (Benchmark.DEBUG_PERTURB && !perturbApplied && !isSummon(getEntity())\n\t&& (Benchmark.PERTURB_SIDE < 0 || getEntity() == Benchmark.PERTURB_SIDE)) {\n\tperturbApplied = true\n\tMap<integer, real> row = EntityCoefs.entityCoefs[ENTITY_LEEK]!\n\tArray<string> names = ["HP", "HPTIME", "HPMAX", "ABSSHIELD", "RELSHIELD", "DMGRETURN",\n\t\t"STR", "MGC", "RST", "WSD", "AGI", "SNC", "TP", "MP", "PWR", "DEBUFF", "ANTIDOTE", "KILL"]\n\tArray<integer> keys = [Stats.HP, Stats.HPTIME, Stats.HPMAX, Stats.ABSSHIELD, Stats.RELSHIELD,\n\t\tStats.DMGRETURN, Stats.STR, Stats.MGC, Stats.RST, Stats.WSD, Stats.AGI, Stats.SNC,\n\t\tStats.TP, Stats.MP, Stats.PWR, Stats.DEBUFF, Stats.ANTIDOTE, Stats.KILL]\n\t// The fight RNG gives every entity the same stream and its early draws\n\t// stay correlated across neighbouring seeds, so the factors come from a\n\t// private LCG seeded by what the map draw already randomised.\n\tinteger rs = getCell(getEntity()) + 613 * getCell(getNearestEnemy())\n\t\t+ 1000003 * getEntity() + floor(randReal(0, 1) * 1000000)\n\tfor (var s = 0; s < 5; s++) rs = (rs * 1103515245 + 12345) % 2147483648\n\tstring txp = "TXP|" + getEntity()\n\tfor (var i = 0; i < count(keys); i++) {\n\t\trs = (rs * 1103515245 + 12345) % 2147483648\n\t\treal u = rs / 2147483648.0\n\t\treal m = exp(Benchmark.PERTURB_LOG_RANGE * (2.0 * u - 1.0))\n\t\trow[keys[i]] = row[keys[i]]! * m\n\t\ttxp += "|" + names[i] + ":" + m\n\t}\n\tdebug(txp)\n}\n\n'
 PERTURB_PATCHES = _patches(PERTURB_DECL, BEFORE_INIT_ANCHOR, PERTURB_BLOCK)
 
+# Scalars (KILL_VALUE, the danger and proximity weights...) live outside the
+# coefficient map, so they get their own lines in the same block, drawn from the
+# same LCG and logged on the same TXP line. Each is `static <type> NAME = ...`
+# in some class of the tree; final ones cannot be reassigned and are refused.
+_SCALAR_LINE = ('\trs = (rs * 1103515245 + 12345) % 2147483648\n'
+                '\tsm = exp(Benchmark.PERTURB_LOG_RANGE * (2.0 * (rs / 2147483648.0) - 1.0))\n'
+                '\t{cls}.{name} = {expr}\n'
+                '\ttxp += "|{name}:" + sm\n')
+
+
+def _scalar_home(name: str, source: str) -> tuple[str, str]:
+    """(class, type) declaring `static <type> NAME = ...` in the source tree."""
+    from src.tuning.variant import _DECL, _tree_files
+    pattern = re.compile(_DECL.format(name=re.escape(name)), re.MULTILINE)
+    hits = [(f, m) for f in _tree_files(Path(source)) for m in pattern.finditer(f.read_text())]
+    if len(hits) != 1:
+        raise TagadAIError(f"scalar {name!r} declared {len(hits)} times in {source}; need exactly one")
+    f, m = hits[0]
+    if "final" in m.group("head") or m.group("type") == "boolean":
+        raise TagadAIError(f"scalar {name!r} is {m.group('head').strip()}: not reassignable")
+    cls = re.search(r"^class (\w+)", f.read_text(), re.MULTILINE)
+    if not cls:
+        raise TagadAIError(f"{f} declares {name!r} but no class")
+    return cls.group(1), m.group("type")
+
+
+def perturb_patches(scalars: Sequence[str] = (), source: str = "tagadalive") -> list[Patch]:
+    if not scalars:
+        return PERTURB_PATCHES
+    lines = "\treal sm = 1.0\n"
+    for name in scalars:
+        cls, typ = _scalar_home(name, source)
+        expr = f"floor({cls}.{name} * sm)" if typ == "integer" else f"{cls}.{name} * sm"
+        lines += _SCALAR_LINE.format(cls=cls, name=name, expr=expr)
+    block = PERTURB_BLOCK.replace("\tdebug(txp)\n", lines + "\tdebug(txp)\n")
+    assert block != PERTURB_BLOCK
+    return _patches(PERTURB_DECL, BEFORE_INIT_ANCHOR, block)
+
 
 # ------------------------------------------------------------------ builders
 
@@ -75,10 +116,11 @@ def danger_ai(overrides: Mapping[str, Value] | None = None, source: str = "tagad
 
 
 def perturb_ai(log_range: float | None = None, overrides: Mapping[str, Value] | None = None,
-               source: str = "tagadalive", side: int = -1) -> str:
+               source: str = "tagadalive", side: int = -1, scalars: Sequence[str] = ()) -> str:
     """`overrides` centre the dice on a version (its weight overrides); `side` 0 or 1
-    randomises one entity only, so the other side plays the centre unchanged."""
+    randomises one entity only, so the other side plays the centre unchanged;
+    `scalars` names static constants rolled alongside the leek row."""
     ov: dict = {"DEBUG_PERTURB": True, "PERTURB_SIDE": side, **(overrides or {})}
     if log_range is not None:
         ov["PERTURB_LOG_RANGE"] = log_range
-    return materialize(ov, source=source, patches=PERTURB_PATCHES)
+    return materialize(ov, source=source, patches=perturb_patches(scalars, source))

@@ -31,6 +31,7 @@ import math
 import sys
 from collections import defaultdict
 from dataclasses import dataclass
+from typing import Sequence
 from pathlib import Path
 
 from src.common.errors import TagadAIError
@@ -56,7 +57,8 @@ CSV_FIELDS = ["matchup", "seed", "orientation", "entity", "team", "win", *FACTOR
 # ----------------------------------------------------------------- collect
 
 
-def probe_ai(log_range: float | None = None, base: str = "reference", one_sided: bool = False) -> str:
+def probe_ai(log_range: float | None = None, base: str = "reference", one_sided: bool = False,
+             scalars: Sequence[str] = ()) -> str:
     """A copy of `base` (a ledger version; its overrides are applied first) with the
     probe patched in. One-sided: only team 1's leek draws factors, team 2 plays
     `base` unchanged, so the fit measures the slope against that actual opponent."""
@@ -64,7 +66,7 @@ def probe_ai(log_range: float | None = None, base: str = "reference", one_sided:
     if base != "reference":
         from src.tuning import ledger as L
         overrides = dict(L.load_versions()[base]["overrides"])
-    return perturb_ai(log_range, overrides, side=0 if one_sided else -1)
+    return perturb_ai(log_range, overrides, side=0 if one_sided else -1, scalars=scalars)
 
 
 def parse_probe_lines(result: dict) -> list[dict]:
@@ -87,20 +89,21 @@ def parse_probe_lines(result: dict) -> list[dict]:
         if missing:
             raise TagadAIError(f"probe line lacks {missing}: {text[:80]!r}")
         win = 0.5 if winner < 0 else (1.0 if winner == team_index[team] else 0.0)
-        rows.append({"entity": entity, "team": team, "win": win, **{f: float(factors[f]) for f in FACTORS}})
+        rows.append({"entity": entity, "team": team, "win": win, **{f: float(v) for f, v in factors.items()}})
     return rows
 
 
 def collect(roster: Path, fights: int, first_seed: int, turns: int, jobs: int | None, out: Path,
             rng_seed: int = 0, log_range: float | None = None, base: str = "reference",
-            record: bool = True, notes: str = "", one_sided: bool = False, pool: str | None = None) -> int:
-    ai = probe_ai(log_range, base, one_sided)
+            record: bool = True, notes: str = "", one_sided: bool = False, pool: str | None = None,
+            scalars: Sequence[str] = ()) -> int:
+    ai = probe_ai(log_range, base, one_sided, scalars)
     print(f"probe AI: {ai}", file=sys.stderr)
     jobs_list = _roster_jobs(roster, fights, first_seed, turns, ai, rng_seed, pool)
     out.parent.mkdir(parents=True, exist_ok=True)
     n_rows = failed = 0
     with GeneratorPool(workers=jobs) as gen, open(out, "w", newline="") as fh:
-        writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS)
+        writer = csv.DictWriter(fh, fieldnames=CSV_FIELDS + list(scalars))
         writer.writeheader()
 
         def progress(done, total):
@@ -122,7 +125,7 @@ def collect(roster: Path, fights: int, first_seed: int, turns: int, jobs: int | 
         from src.tuning import ledger as L
 
         rec = L.append_record("corpus", {"kind": "perturb", "format": "1v1", "base": base, "roster": str(roster),
-                                         "pool": pool, "one_sided": one_sided,
+                                         "pool": pool, "one_sided": one_sided, "scalars": list(scalars),
                                          "fights": len(jobs_list) - failed, "rows": n_rows,
                                          "seeds": {"first": first_seed, "count": fights // 2}, "turns": turns,
                                          "rng_seed": rng_seed, "pairing": "random distinct pairs, one seed per pair, both orientations",
@@ -153,7 +156,9 @@ def load_fights(path: Path):
 
     by_fight: dict[tuple, dict[int, dict]] = defaultdict(dict)
     with open(path, newline="") as fh:
-        for row in csv.DictReader(fh):
+        reader = csv.DictReader(fh)
+        names = list(reader.fieldnames or [])[len(CSV_FIELDS) - len(FACTORS):]   # the leek row, then scalars
+        for row in reader:
             key = (row["matchup"], int(row["seed"]), int(row["orientation"]))
             by_fight[key][int(row["team"])] = row
     X, y, ident = [], [], []
@@ -162,9 +167,9 @@ def load_fights(path: Path):
         if 1 not in teams:
             continue
         a, b = teams[1], teams.get(2)
-        la = [math.log(float(a[f])) for f in FACTORS]
+        la = [math.log(float(a[f])) for f in names]
         # One-sided corpus: team 2 logged nothing and played the centre, factor 1.
-        lb = [math.log(float(b[f])) for f in FACTORS] if b is not None else [0.0] * len(FACTORS)
+        lb = [math.log(float(b[f])) for f in names] if b is not None else [0.0] * len(names)
         # Linear block: own minus enemy. Curvature block: own^2 minus enemy^2,
         # so a negative coefficient means the win rate peaks near the current
         # value (factor 1) and the peak sits at ln f = -beta / (2 gamma).
@@ -176,11 +181,11 @@ def load_fights(path: Path):
         ident.append({"fight": key, "pair": key[:2], "own": build_a, "enemy": build_b})
     if not X:
         raise TagadAIError(f"no complete fights in {path}")
-    return np.array(X), np.array(y), ident
+    return np.array(X), np.array(y), ident, names
 
 
 def _design(X, curvature: bool):
-    k = len(FACTORS)
+    k = X.shape[1] // 2
     return X if curvature else X[:, :k]
 
 
@@ -229,7 +234,7 @@ def fit(path: Path, l2: float = 1e-4, fixed_effects: str = "build", boot: int = 
     per archetype instead of averaged over the pool."""
     import numpy as np
 
-    X, y, ident = load_fights(path)
+    X, y, ident, names = load_fights(path)
     if subset is not None:
         side, arche, roster_path = subset
         kinds = _archetypes(roster_path)
@@ -238,7 +243,7 @@ def fit(path: Path, l2: float = 1e-4, fixed_effects: str = "build", boot: int = 
             raise TagadAIError(f"only {int(keep.sum())} fights with {side}={arche}; not enough to fit")
         X, y, ident = X[keep], y[keep], [d for d, k in zip(ident, keep) if k]
     X = _design(X, curvature)
-    k = len(FACTORS)
+    k = len(names)
     theta, ll = _logit_fit(X, y, ident, l2, fixed_effects)
     beta = theta[:k]
     base = float(np.clip(y.mean(), 1e-12, 1 - 1e-12))
@@ -260,21 +265,34 @@ def fit(path: Path, l2: float = 1e-4, fixed_effects: str = "build", boot: int = 
     lo, hi = np.percentile(draws, 5, axis=0), np.percentile(draws, 95, axis=0)
     gamma = gamma_ci = None
     if curvature:
-        gamma = {f: float(v) for f, v in zip(FACTORS, theta[k:2 * k])}
-        gamma_ci = {f: (float(a), float(b)) for f, a, b in zip(FACTORS, lo[k:2 * k], hi[k:2 * k])}
-    return Fit({f: float(v) for f, v in zip(FACTORS, beta)},
-               {f: (float(a), float(b)) for f, a, b in zip(FACTORS, lo[:k], hi[:k])},
+        gamma = {f: float(v) for f, v in zip(names, theta[k:2 * k])}
+        gamma_ci = {f: (float(a), float(b)) for f, a, b in zip(names, lo[k:2 * k], hi[k:2 * k])}
+    return Fit({f: float(v) for f, v in zip(names, beta)},
+               {f: (float(a), float(b)) for f, a, b in zip(names, lo[:k], hi[:k])},
                gamma, gamma_ci, len(y), float(np.mean(y == 0.5)), ll, baseline)
+
+
+def _declared(name: str) -> float:
+    """The reference tree's value of a scalar constant (a scalar the dice rolled)."""
+    import re
+    from src.tuning.variant import _DECL, _tree_files
+    pattern = re.compile(_DECL.format(name=re.escape(name)), re.MULTILINE)
+    for f in _tree_files(Path("tagadalive")):
+        m = pattern.search(f.read_text())
+        if m:
+            return float(m.group("value").strip())
+    return float("nan")
 
 
 def report(f: Fit) -> None:
     print(f"fights {f.n_fights}  draws {f.draws:.1%}  log-loss {f.log_loss:.4f} (baseline {f.baseline_log_loss:.4f})")
     print(f"{'coef':10s} {'hand':>6s} {'beta':>8s} {'90% interval':>18s} {'x2 -> pts':>10s}  verdict")
     pts = 25.0 * math.log(2)   # d(win%)/d(beta) at p = 0.5, for a doubling
-    for name in FACTORS:
+    for name in f.beta:
         b, (lo, hi) = f.beta[name], f.ci[name]
         verdict = "raise" if lo > 0 else ("lower" if hi < 0 else "-")
-        line = f"{name:10s} {HAND_TUNED[name]:6.1f} {b:8.3f} [{lo:8.3f}, {hi:7.3f}] {b * pts:+9.1f}  {verdict}"
+        hand = f"{HAND_TUNED[name]:6.1f}" if name in HAND_TUNED else f"{_declared(name):6.4g}"
+        line = f"{name:10s} {hand} {b:8.3f} [{lo:8.3f}, {hi:7.3f}] {b * pts:+9.1f}  {verdict}"
         if f.gamma is not None:
             g, (glo, ghi) = f.gamma[name], f.gamma_ci[name]
             peak = f"peak x{math.exp(-b / (2 * g)):.2f}" if ghi < 0 else ("convex?" if glo > 0 else "flat")
@@ -300,6 +318,8 @@ def main() -> int:
     c.add_argument("--rng-seed", type=int, default=0)
     c.add_argument("--log-range", type=float, default=None, help="override PERTURB_LOG_RANGE (default ln 3)")
     c.add_argument("--base", default="reference", help="ledger version the dice are centred on")
+    c.add_argument("--scalar", action="append", default=[], metavar="NAME",
+                   help="also roll this static constant (e.g. KILL_VALUE); repeatable")
     c.add_argument("--one-sided", action="store_true",
                    help="randomise team 1 only; team 2 plays --base unchanged (slope against the real opponent)")
     c.add_argument("--no-record", action="store_true", help="do not append a ledger corpus record")
@@ -322,7 +342,7 @@ def main() -> int:
         if args.cmd == "collect":
             collect(args.roster, args.fights, args.first_seed, args.turns, args.jobs, args.csv,
                     args.rng_seed, args.log_range, args.base, not args.no_record, args.notes, args.one_sided,
-                    args.pool)
+                    args.pool, args.scalar)
         else:
             res = fit(args.csv, args.l2, args.fe, args.boot, curvature=args.curvature)
             by = {}
@@ -358,7 +378,7 @@ def main() -> int:
                 if by:
                     print(f"\nper {args.by} archetype (beta, 90% interval):")
                     print(f"{'coef':10s} " + " ".join(f"{a + ' (' + str(r.n_fights) + ')':>28s}" for a, r in by.items()))
-                    for name in FACTORS:
+                    for name in res.beta:
                         print(f"{name:10s} " + " ".join(f"{r.beta[name]:+7.3f} [{r.ci[name][0]:+.3f},{r.ci[name][1]:+.3f}]".rjust(28) for r in by.values()))
     except TagadAIError as e:
         print(f"error: {e}", file=sys.stderr)
