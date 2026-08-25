@@ -55,7 +55,7 @@ ROW = "ENTITY_LEEK"          # the coefficient row the dice have covered so far
 
 # The page targets a 1920x1080 screen: ~1780px of content, so the interval axes
 # get room to be read as rulers rather than as thumbnails.
-CI_W = 300                   # leaderboard "90% interval vs reference" column
+CI_W = 250                   # leaderboard "clustered 90% interval vs reference" column
 BETA_W = 280                 # coefficients "effect size" column
 CHART_W = 860                # one timeline chart, two of them side by side
 
@@ -354,8 +354,16 @@ def _stacked_meter(parts: Sequence[tuple[int, str]], width: int = 148, height: i
 # ------------------------------------------------------------ leaderboard
 
 
-def _verdict(best: L.Rating | None, versions: Mapping[str, dict]) -> str:
-    """The one sentence the page exists to say."""
+def _verdict(best: L.Rating | None, versions: Mapping[str, dict],
+             rules: Mapping[str, dict]) -> str:
+    """The one sentence the page exists to say -- clustered, and rule-checked.
+
+    It used to quote the pair-level interval and stop at "the lead holds". The
+    interval is the matchup-clustered one now, and the sentence carries the
+    part that decides what happens next: which confirmation criteria are still
+    missing. A lead that is real and a lead that is confirmed are not the same
+    claim, and the page said only the first.
+    """
     if best is None:
         return (f'<div class="hero" style="border-left-color:{MUTED}"><div>'
                 f'<b>Nothing is rated yet.</b> No pre-registered bench has been recorded, so no version '
@@ -363,24 +371,225 @@ def _verdict(best: L.Rating | None, versions: Mapping[str, dict]) -> str:
     lo, hi = best.ci
     if lo > 0:
         color, verb = GOOD, "is ahead of the reference"
-        tail = "the interval clears zero, so the lead holds at this sample size."
+        tail = "the clustered interval clears zero"
     elif hi < 0:
         color, verb = BAD, "is behind the reference"
-        tail = "the interval sits below zero, so the loss holds at this sample size."
+        tail = "the clustered interval sits below zero"
     else:
         color, verb = SLATE, "is not separated from the reference"
-        tail = "the interval straddles zero: more discordant pairs are needed to call it."
+        tail = "the clustered interval straddles zero"
     status = versions.get(best.version, {}).get("status", "")
-    status_bit = f" It is marked <b>{_esc(status)}</b>." if status else ""
+    report = rules.get(best.version) or {}
+    crit = report.get("criteria") or {}
+    missing = [k for k, c in crit.items() if not c["pass"]]
+    if crit and not missing:
+        rule_bit = " It meets every criterion of the confirmation rule."
+    elif crit:
+        says = []
+        if "min_matchups" in missing:
+            says.append(f"{best.n_matchups} matchups of the {report['rule']['min_matchups']} required")
+        if "preregistered" in missing:
+            says.append("no pre-registered bench")
+        if "held_out" in missing:
+            says.append("panel not held out")
+        if "clustered_ci_clears_zero" in missing:
+            says.append("the clustered interval does not clear zero")
+        color = WARN if lo > 0 else color
+        rule_bit = (f' Not confirmed: {_esc("; ".join(says))} '
+                    f'(<b>{report["met"]}</b> of {report["of"]} criteria met, '
+                    f'<a href="#protocol">the rule</a>).')
+    else:
+        rule_bit = ""
+    status_bit = f'marked <b>{_esc(status)}</b>; ' if status else ""
     return (f'<div class="hero" style="border-left-color:{color}"><div>'
             f'<b>{_esc(best.version)}</b> {verb} by '
             f'<b class="num" style="color:{color}">{_num(best.rating, 3, sign=True)}</b> log-odds '
+            f'&mdash; {status_bit}clustered 90% interval '
             f'<span class="num">[{_num(lo, 3, sign=True)}, {_num(hi, 3, sign=True)}]</span> over '
-            f'<b>{best.n_discordant}</b> discordant pairs &mdash; {tail}{status_bit}</div></div>')
+            f'<b>{best.n_matchups}</b> matchups ({best.n_discordant} discordant pairs), '
+            f'{tail}.{rule_bit}</div></div>')
+
+
+# ------------------------------------------------ rule, health, held out
+
+# The four confirmation criteria, in the order they are checked, with the label
+# the narrow leaderboard column uses. The keys are ledger.CONFIRMATION_RULE's.
+RULE_LABELS = {"min_matchups": "matchups", "preregistered": "pre-registered",
+               "held_out": "held out", "clustered_ci_clears_zero": "CI clears 0"}
+
+# Bench health was not logged before this date, so a record without it is not a
+# broken run -- it is one the instrumentation predates.
+HEALTH_SINCE = "2026-08-25"
+
+
+def _rule_cell(report: Mapping[str, Any] | None) -> str:
+    """The four criteria as ticks, so an unconfirmed lead says what it is missing."""
+    if not report or not report.get("criteria"):
+        return _na("not checked")
+    ticks = []
+    for key, label in RULE_LABELS.items():
+        c = report["criteria"].get(key)
+        if c is None:
+            continue
+        ok = bool(c["pass"])
+        ticks.append(f'<span class="tick {"ok" if ok else "no"}" title="{_esc(c["evidence"])}">'
+                     f'<i>{"&#10003;" if ok else "&times;"}</i>{_esc(label)}</span>')
+    met, of = report["met"], report["of"]
+    color = GOOD if met == of else (WARN if met else MUTED)
+    return (f'<div class="rulecell"><b class="num" style="color:{color}">{met}/{of}</b>'
+            f'<div class="ticks">{"".join(ticks)}</div></div>')
+
+
+def _health_cell(bench: Mapping[str, Any] | None) -> str:
+    """Errors, op-budget headroom and draw rate for both sides of a bench.
+
+    Red when the run itself is suspect rather than the result: an AI logged an
+    error, a tenth of the turns ran into the op ceiling (so the search was
+    truncated and the weights were not what decided), or the two sides drew at
+    visibly different rates (so the seats were not symmetric).
+    """
+    if bench is None:
+        return _na("no bench")
+    health = bench.get("health")
+    if not isinstance(health, Mapping) or not health:
+        return (f'<span class="na" title="bench runs began recording per-side op use, errors and draws '
+                f'on {HEALTH_SINCE}; this record is older">not instrumented '
+                f'<span class="idsuffix">(before {HEALTH_SINCE})</span></span>')
+    sides = [(k, health.get(k) or {}) for k in ("a", "b")]
+    errors = sum(int(h.get("errors") or 0) for _, h in sides)
+    over = max([float(h.get("ops_over_95") or 0.0) for _, h in sides] or [0.0])
+    draws = [h.get("draw_rate") for _, h in sides if h.get("draw_rate") is not None]
+    gap = (max(draws) - min(draws)) if len(draws) == 2 else 0.0
+    bad = errors > 0 or over > 0.1 or gap > 0.1
+    color = BAD if bad else GOOD
+    p90 = " / ".join(f"{float(h['ops_p90']):.2f}" if h.get("ops_p90") is not None else "?"
+                     for _, h in sides)
+    draw_txt = " / ".join(f"{float(d):.0%}" for d in draws) if draws else "?"
+    tip = "; ".join(
+        f"{k.upper()}: {h.get('fights', '?')} fights, {h.get('errors', '?')} errors, "
+        f"ops median {h.get('ops_median', '?')} p90 {h.get('ops_p90', '?')}, "
+        f"{h.get('ops_over_95', '?')} of turns over 95% of budget, "
+        f"draws {h.get('draw_rate', '?')}, combos {h.get('combos_median', '?')}, "
+        f"turns {h.get('turns_median', '?')}" for k, h in sides)
+    # Each metric carries its own colour, so the red says which of the three
+    # tripped rather than only that something did.
+    return (f'<div class="healthcell{" bad" if bad else ""}" title="{_esc(tip)}">'
+            f'<span class="hline"><span class="k">errors</span>'
+            f'<b class="num" style="color:{BAD if errors else color}">{errors}</b></span>'
+            f'<span class="hline"><span class="k">ops p90</span><span class="num">{p90}</span>'
+            f'<span class="sub num" style="color:{BAD if over > 0.1 else MUTED}">{over:.0%} over 95%</span></span>'
+            f'<span class="hline"><span class="k">draws</span>'
+            f'<span class="num" style="color:{BAD if gap > 0.1 else TEXT2}">{draw_txt}</span></span>'
+            f'</div>')
+
+
+def _heldout_chip(bench: Mapping[str, Any]) -> str:
+    """Whether the panel this bench ran on is disjoint from the fitted rosters."""
+    held = L.held_out_of(bench)
+    if held is None:
+        return f'<span class="pchip">{_na("held out: no panel file")}</span>'
+    src = "recorded with the bench" if held.get("recorded") else \
+        "derived here from the panel and the corpus rosters"
+    if held["held_out"]:
+        return (f'<span class="pchip ok" title="{_esc(src)}"><span class="pk">held out</span>'
+                f'<span class="pv">none of the {held["builds"]} panel builds is in a fitted roster</span></span>')
+    rosters = ", ".join(Path(r).name for r in held.get("rosters") or []) or "the fitted roster"
+    return (f'<span class="pchip no" title="{_esc(src)}"><span class="pk">not held out</span>'
+            f'<span class="pv">{held["overlap"]}/{held["builds"]} panel builds are in '
+            f'{_esc(rosters)}</span></span>')
+
+
+def _matchup_strip(per: Sequence[Mapping[str, Any]], pooled: float,
+                   width: int = 476, height: int = 94) -> str:
+    """One dot per matchup: its sweep share, sized by the pairs behind it.
+
+    The pooled share is a weighted average, and a bench with ten matchups can
+    have one of them supplying a quarter of the sweeps. A dot per matchup, area
+    by discordant pairs, makes that visible without reading the table: a wide
+    spread means the pooled number is an average of very different matchups,
+    and one large dot means the verdict leans on one build pairing.
+    """
+    rows = [m for m in per if (m.get("sweep_a", 0) + m.get("sweep_b", 0)) > 0]
+    if not rows:
+        return ""
+    # The right pad is a gutter for the pooled-share label: on a bench whose last
+    # matchup swept, the label and the dot land on the same pixel otherwise.
+    pad_l, pad_r, pad_t, pad_b = 34, 66, 13, 20
+    plot_w, plot_h = width - pad_l - pad_r, height - pad_t - pad_b
+    n = len(rows)
+    top = max(m["sweep_a"] + m["sweep_b"] for m in rows)
+
+    def x(i: int) -> float:
+        return pad_l + (plot_w / n) * (i + 0.5)
+
+    def y(v: float) -> float:
+        return pad_t + (1 - v) * plot_h
+
+    parts = [f'<svg class="strip" viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+             f'role="img" aria-label="sweep share of each matchup">']
+    for v, label, strong in ((1.0, "100%", False), (0.5, "50%", True), (0.0, "0%", False)):
+        parts.append(f'<line x1="{pad_l}" y1="{y(v):.1f}" x2="{width - pad_r + 6}" y2="{y(v):.1f}" '
+                     f'stroke="{MUTED if strong else LINE_SOFT}" '
+                     f'stroke-dasharray="{"3 4" if strong else ""}"/>')
+        parts.append(f'<text class="axis" x="{pad_l - 6}" y="{y(v) + 3.5:.1f}" text-anchor="end">{label}</text>')
+    parts.append(f'<line x1="{pad_l}" y1="{y(pooled):.1f}" x2="{width - pad_r + 6}" y2="{y(pooled):.1f}" '
+                 f'stroke="{ACCENT}" stroke-width="1.4" opacity=".8"/>'
+                 f'<text class="axis" x="{width - 4}" y="{y(pooled) + 3.5:.1f}" text-anchor="end" '
+                 f'fill="{ACCENT}">pooled {pooled:.0%}</text>')
+    for i, m in enumerate(rows):
+        sa, sb = int(m["sweep_a"]), int(m["sweep_b"])
+        tot = sa + sb
+        share = sa / tot
+        r = 3.2 + 5.4 * math.sqrt(tot / top)
+        color = GOOD if share > 0.5 else (BAD if share < 0.5 else SLATE)
+        parts.append(f'<circle cx="{x(i):.1f}" cy="{y(share):.1f}" r="{r:.1f}" fill="{color}" '
+                     f'fill-opacity=".5" stroke="{color}" stroke-width="1.4">'
+                     f'<title>{_esc(m.get("a_build", "?"))} vs {_esc(m.get("b_build", "?"))}: '
+                     f'{sa}&ndash;{sb} sweeps of {m.get("pairs", "?")} pairs ({share:.0%})</title></circle>')
+        parts.append(f'<text class="axis" x="{x(i):.1f}" y="{height - 6:.1f}" text-anchor="middle">'
+                     f'{sa}&ndash;{sb}</text>')
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _clustered_block(rec: Mapping[str, Any]) -> str:
+    """The bench read with the matchup as the unit, next to the binomial."""
+    s = L.matchup_stats(rec)
+    if s is None:
+        return f'<p class="note">{_esc("no per-matchup breakdown recorded, so nothing can be clustered")}</p>'
+    lo, hi = s["ci"]
+    p = s["p_share_le_half"]
+    ci_color = GOOD if lo > 0.5 else (BAD if hi < 0.5 else SLATE)
+    ca, cb = s["concentration_cell"]
+    conc_color = WARN if s["concentration"] >= 0.2 else TEXT2
+    return f"""<div class="clustered">
+<div class="factlist">
+  <div><span class="k">sweep share</span>
+    <b class="num" style="color:{ci_color}">{s['share']:.0%}</b>
+    <span class="sub num">90% [{lo:.0%}, {hi:.0%}]</span>
+    <span class="sub">cluster bootstrap over {s['n_matchups']} matchups, {s['boot']:,} draws</span></div>
+  <div><span class="k">P(share &le; &frac12;)</span>
+    <b class="num" style="color:{GOOD if p < 0.05 else SLATE}">{p:.3f}</b>
+    <span class="sub">bootstrap draws landing at or below a coin flip</span></div>
+  <div><span class="k">sign test</span>
+    <b class="num">{s['sign_for']}/{s['sign_against']}</b>
+    <span class="sub num">p = {s['sign_p']:.2f}</span>
+    <span class="sub">matchups won by A against by B{f", {s['sign_ties']} tied and dropped" if s['sign_ties'] else ""}</span></div>
+  <div><span class="k">concentration</span>
+    <b class="num" style="color:{conc_color}">{s['concentration']:.0%}</b>
+    <span class="sub">of {s['concentration_side']}&rsquo;s sweeps come from one matchup</span>
+    <span class="sub">the largest is {ca}&ndash;{cb}, {s['concentration_pairs']:.0%} of all discordant
+      pairs &mdash; {_esc(s['concentration_matchup'][0])} vs {_esc(s['concentration_matchup'][1])}</span></div>
+</div>
+<div class="stripwrap"><div class="aside-k">Sweep share per matchup</div>
+{_matchup_strip(rec.get("per_matchup") or [], s["share"])}
+<p class="note">Dot area is the discordant pairs behind the matchup; the label under it is
+sweeps A&ndash;B.</p></div>
+</div>"""
 
 
 def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
-                 benches: Sequence[dict]) -> str:
+                 benches: Sequence[dict], rules: Mapping[str, dict]) -> str:
     scale = max([0.6] + [abs(x) for r in ratings.values() for x in (r.ci[0], r.ci[1], r.rating)])
     scale = math.ceil(scale * 10) / 10
     by_version: dict[str, list[dict]] = defaultdict(list)
@@ -401,18 +610,27 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
         links = " ".join(_rid(b["id"]) for b in bs) or _na("no bench yet")
         is_ref = name == L.REFERENCE
         if r is not None and (not is_ref or prereg):
-            interval = ('<div class="sub">pinned at zero by definition</div>' if is_ref else
-                        f'<div class="sub num">[{_num(r.ci[0], 3, sign=True)}, '
-                        f'{_num(r.ci[1], 3, sign=True)}]</div>')
+            if is_ref:
+                interval = '<div class="sub">pinned at zero by definition</div>'
+            else:
+                # The clustered interval is the claim; the pair-level one is kept
+                # underneath it, quiet, because the gap between them is the whole
+                # point of clustering and hiding it would just move the mistake.
+                interval = (f'<div class="sub num">[{_num(r.ci[0], 3, sign=True)}, '
+                            f'{_num(r.ci[1], 3, sign=True)}]</div>'
+                            f'<div class="sub num faintline" title="the old pair-level bootstrap, '
+                            f'which treats pairs inside a matchup as independent">by pair '
+                            f'[{_num(r.ci_pair[0], 2, sign=True)}, {_num(r.ci_pair[1], 2, sign=True)}]</div>')
             rating_cell = (f'<b class="num" style="color:{MUTED if is_ref else TEXT}">'
                            f'{_num(r.rating, 3, sign=True)}</b>{interval}')
             bar = _interval_svg(r.rating, r.ci[0], r.ci[1], scale, CI_W, muted=is_ref)
-            pairs = f'<span class="num">{r.n_discordant}</span>'
+            pairs = (f'<b class="num">{r.n_matchups}</b>'
+                     f'<div class="sub num">{r.n_discordant} pairs</div>')
             sort_v = f"{r.rating}"
         else:
             rating_cell = _na("unrated")
             bar = _na("no pre-registered bench yet")
-            pairs = _na("0")
+            pairs = _na("none")
             sort_v = "-99"
         # The format a version was measured in. One chip today, but farmer (4v4)
         # and team (6v6) benches will land in the same column rather than
@@ -421,6 +639,12 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
         fmt_cell = ("".join(_format_chip(b) for b in bs[:1]) + "".join(
             f'<span class="fmtchip">{_esc(f)}</span>' for f in list(fmts)[1:])
             if bs else _na("not benched"))
+        # The rule is a candidate's business: the reference is the yardstick, not
+        # something that could be confirmed against itself.
+        rule_cell = _na("the yardstick") if is_ref else _rule_cell(rules.get(name))
+        # Health belongs to a run, so it is read off the newest bench that has it.
+        instrumented = [b for b in bs if isinstance(b.get("health"), Mapping) and b["health"]]
+        health_cell = _health_cell((instrumented or bs or [None])[-1])
         rows.append(
             f'<tr{" class=is-ref" if is_ref else ""}>'
             f'<td class="name">{_esc(name)}</td>'
@@ -429,36 +653,47 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
             f'<td class="num" data-v="{sort_v}">{rating_cell}</td>'
             f'<td class="tight">{bar}</td>'
             f'<td class="num">{pairs}</td>'
+            f'<td>{rule_cell}</td>'
             f'<td class="ids">{links}</td>'
-            f'<td>{_na("not instrumented")}</td>'
+            f'<td>{health_cell}</td>'
             f'<td class="diff">{_diff_text(v.get("overrides") or {})}</td>'
             "</tr>")
     howto = _howto(
         'The <b>rating</b> is the log-odds that a version sweeps a discordant seed pair against the '
-        'reference: <b>0 means indistinguishable</b>, positive means better. A version is only rated '
-        'from <b>pre-registered</b> benches &mdash; benches whose size was fixed before the data was '
-        'seen. Exploratory benches are listed everywhere else but never feed a rating. <b>Format</b> '
-        'is the fight type the rating was earned in: everything so far is 1v1 solo '
-        '(<a href="#protocol">Protocol</a>).')
+        'reference: <b>0 means indistinguishable</b>, positive means better. Its interval is '
+        '<b>bootstrapped by matchup</b> &mdash; whole build matchups are drawn with replacement, '
+        'because that is the unit the panel screen sampled and pairs inside one matchup are not '
+        'independent. The older pair-level interval sits under it in grey and is narrower than the '
+        'evidence warrants. <b>Meets rule</b> is the four confirmation criteria, none of which is '
+        'automatic: status is set by hand.')
     legend = _legend([("interval clears zero (better)", GOOD),
                       ("interval straddles zero (undecided)", SLATE),
                       ("interval below zero (worse)", BAD)])
+    rule_legend = _legend([("criterion met", GOOD), ("criterion not met", BAD)])
+    rule_words = " &middot; ".join(
+        f'<b>{_esc(lbl)}</b> {_esc(txt)}' for lbl, txt in (
+            ("matchups", f"at least {L.CONFIRMATION_RULE['min_matchups']} distinct build matchups"),
+            ("pre-registered", "the sample size fixed before the data was seen"),
+            ("held out", "the panel's builds absent from the roster the weights were fitted on"),
+            ("CI clears 0", "the matchup-clustered 90% interval stays one side of zero")))
     return f"""
-{_head(howto, f'<div class="aside-k">Interval colour</div>{legend}')}
+{_head(howto, f'<div class="aside-k">Interval colour</div>{legend}'
+              f'<div class="aside-k">Meets rule</div>{rule_legend}')}
 <div class="tw"><table class="grid sortable lb">
 <colgroup><col class="c-name"><col class="c-status"><col class="c-format"><col class="c-rating"><col class="c-ci">
-<col class="c-pairs"><col class="c-ids"><col class="c-health"><col></colgroup>
+<col class="c-pairs"><col class="c-rule"><col class="c-ids"><col class="c-health"><col></colgroup>
 <thead><tr>
   <th>version</th><th>status</th><th data-nosort>format</th><th class="num">rating</th>
-  <th class="axis-th" data-nosort>90% interval vs reference{_axis_svg(scale, width=CI_W)}</th>
-  <th class="num">discordant pairs</th><th data-nosort>benches</th><th data-nosort>health</th>
+  <th class="axis-th" data-nosort>clustered 90% interval vs reference{_axis_svg(scale, width=CI_W)}</th>
+  <th class="num">matchups</th><th data-nosort>meets rule</th>
+  <th data-nosort>benches</th><th data-nosort>health</th>
   <th data-nosort>diff vs reference</th>
 </tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div>
-<p class="note">Health flags (op budget, ComboExplorer evaluations per turn) have no records yet: the
-evaluation-count gate of ml/TODO.md &sect;2 is not written, so the column is blank by construction rather
-than by accident.</p>
-"""
+<p class="note"><b>Confirmation rule</b> (advisory, checked here, never applied): {rule_words}.
+<b>Health</b> is read off the version&rsquo;s newest bench that recorded it &mdash; per-side errors, the
+90th percentile of the op budget used and how often a turn came within 5% of it, and the draw rate.
+Benches run before {HEALTH_SINCE} did not record any of it.</p>"""
 
 
 # ----------------------------------------------------------- coefficients
@@ -558,8 +793,19 @@ def _coefficients(versions: Mapping[str, dict], fits: Sequence[dict]) -> str:
 
     known = len(names) - counts["untested"]
     share = known / len(names) if names else 0.0
-    head_versions = "".join(f'<th class="num nocaps">{_esc(v)}</th>' for v in ordered)
+    # Every registered version gets a column, proposed ones included: a version
+    # that exists but has never been benched is exactly what this map is for.
+    head_versions = "".join(
+        f'<th class="num nocaps vcol"><span class="vname">{_esc(v)}</span>'
+        f'<span class="vstatus">{_status_pill(v, versions[v])}</span></th>' for v in ordered)
     fit_ids = " ".join(_rid(i) for i in dict.fromkeys(f["id"] for f in latest.values()))
+    proposed = [v for v in ordered if versions[v].get("status") == "proposed"]
+    proposed_note = (
+        f'{", ".join(f"<b>{_esc(v)}</b>" for v in proposed)} '
+        f'{"are" if len(proposed) != 1 else "is"} proposed and never benched: '
+        f'single-change version{"s" if len(proposed) != 1 else ""} isolating one direction the fit '
+        f'found, so a bench on {"them" if len(proposed) != 1 else "it"} attributes the effect to one '
+        f'constant instead of three. ') if proposed else ""
     howto = _howto(
         'One row per constant that a version overrides or a fit covers. <b>&beta;</b> is the logit per '
         'unit ln(factor), own minus enemy: positive means raising the constant wins more. The state '
@@ -593,8 +839,8 @@ def _coefficients(versions: Mapping[str, dict], fits: Sequence[dict]) -> str:
 <tbody>{''.join(rows)}</tbody></table></div>
 <p class="note">A doubling of a constant moves the win rate by about
 {25 * math.log(2):.1f}&nbsp;&times;&nbsp;&beta; points at p&nbsp;=&nbsp;0.5. Columns under a version name
-show its override; <span class="same">=</span> means it keeps the reference value. Fit behind these
-numbers: {fit_ids or _na("none")}.</p>
+show its override; <span class="same">=</span> means it keeps the reference value. {proposed_note}Fit
+behind these numbers: {fit_ids or _na("none")}.</p>
 """
 
 
@@ -635,12 +881,17 @@ def _bench_matrix(benches: Sequence[dict], panel_ids: Mapping[str, str]) -> str:
                 # The whole protocol line as the native tooltip: hovering a cell
                 # says what was run without opening the record below.
                 tip = P.chips_text(fmt, P.bench_chips(rec, panel_ids))
+                cl = L.matchup_stats(rec)
+                cl_line = (f'<div class="sub num">share {cl["share"]:.0%} '
+                           f'[{cl["ci"][0]:.0%}, {cl["ci"][1]:.0%}] over {cl["n_matchups"]} matchups</div>'
+                           if cl else "")
                 bits.append(
                     f'<div class="mcell" title="{_esc(tip)}">'
                     f'<div class="mline"><b class="num" style="color:{color}">'
                     f'{t["sweep_a"]}&ndash;{t["sweep_b"]}</b>'
                     f'<span class="sub num">p&nbsp;{p:.3f}</span>{tag}</div>'
                     f'{_sweep_bar(t["sweep_a"], t["sweep_b"], p)}'
+                    f'{cl_line}'
                     f'<div class="sub"><span class="fmtchip sm">{_esc(fmt)}</span> {_rid(rec["id"])} '
                     f'<span class="mono idsuffix">{_esc(Path(rec.get("panel", "")).name)}</span></div>'
                     "</div>")
@@ -668,13 +919,17 @@ def _bench_matrix(benches: Sequence[dict], panel_ids: Mapping[str, str]) -> str:
     <span class="rec-when">{_esc(rec['date'])} &middot; commit
       <span class="mono">{_esc(rec.get('tool_commit', '?'))}</span></span></div>
   {_proto_line(rec, P.bench_chips(rec, panel_ids), drop=("flag",))}
+  <div class="protoline">{_heldout_chip(rec)}</div>
   <div class="meta">
     <span><span class="k">sweeps</span> <b class="num" style="color:{verdict_color}">{t['sweep_a']}&ndash;{t['sweep_b']}</b>
       <span class="sub num">of {t['pairs']} pairs</span></span>
-    <span><span class="k">p-value</span> <b class="num">{p:.3f}</b></span>
+    <span><span class="k">exact binomial p</span> <b class="num">{p:.3f}</b>
+      <span class="sub">pairs as independent trials</span></span>
     <span><span class="k">split</span> <span class="num">{t['split']}</span></span>
     <span><span class="k">fights</span> <span class="num">{rec.get('fights', 0):,}</span></span>
+    <span><span class="k">health</span> {_health_cell(rec)}</span>
   </div>
+  {_clustered_block(rec)}
   {f'<div class="rec-note">{_esc(rec.get("notes", ""))}</div>' if rec.get("notes") else ""}
   {_build_details(rec, "builds played")}
   <details><summary>per-matchup rows</summary>
@@ -686,12 +941,15 @@ def _bench_matrix(benches: Sequence[dict], panel_ids: Mapping[str, str]) -> str:
     prereg = sum(1 for b in benches if b.get("preregistered"))
     pairs = sum(b["totals"]["pairs"] for b in benches)
     disc = sum(b["totals"]["sweep_a"] + b["totals"]["sweep_b"] for b in benches)
+    clusters = sum(len(b.get("per_matchup") or []) for b in benches)
     howto = _howto(
         'Rows are <b>A</b>, the candidate; columns are <b>B</b>, the baseline. A cell reads '
         '<b>sweeps A&ndash;B</b> over the <b>discordant pairs</b> &mdash; the seed pairs where the two '
         'seats disagreed, which are the only pairs that carry evidence; pairs both seats split were '
-        'decided by the seat, not by the weights. <b>p</b> is the exact binomial test on those sweeps. '
-        'Each bench carries its setup on one line &mdash; <a href="#protocol">Protocol</a> spells the '
+        'decided by the seat, not by the weights. <b>p</b> is the exact binomial test on those sweeps, '
+        'which treats every pair as an independent trial &mdash; they are not, they come from ten build '
+        'matchups, so every bench below also carries the <b>matchup-clustered</b> reading: the same '
+        'evidence counted with the matchup as the unit. <a href="#protocol">Protocol</a> spells the '
         'procedure out.')
     aside = f"""<div class="aside-k">Cell colour</div>
 {_legend([("A ahead, p < 0.05", GOOD), ("not separated", SLATE), ("B ahead, p < 0.05", BAD)])}
@@ -703,6 +961,8 @@ def _bench_matrix(benches: Sequence[dict], panel_ids: Mapping[str, str]) -> str:
     <span class="sub">seed pairs across every cell</span></div>
   <div><span class="k">discordant</span><b class="num">{disc:,}</b>
     <span class="sub">the pairs that carry the evidence</span></div>
+  <div><span class="k">matchups</span><b class="num">{clusters:,}</b>
+    <span class="sub">the unit the bootstrap draws</span></div>
 </div>"""
     return f"""
 {_head(howto)}
@@ -1154,6 +1414,11 @@ def _protocol(records: Mapping[str, list[dict]]) -> str:
         P.roster_summary(panels[0]) if panels else None)
     budget = (f"{summary['cores']} cores, {summary['ram']} ram" if summary else _na("no roster read"))
     prereg = [b for b in benches if b.get("preregistered")]
+    held = next((h for h in (L.held_out_of(b) for b in benches) if h), None)
+    held_words = (f"all {held['overlap']} of its {held['builds']} builds sit in the roster the fit used"
+                  if held and not held["held_out"] else
+                  (f"none of its {held['builds']} builds is in a fitted roster" if held
+                   else "no panel file to check"))
 
     cards = [
         (KIND_COLORS["corpus"], "a &middot; randomised-weight corpus &rarr; fit", "corpus",
@@ -1191,8 +1456,50 @@ def _protocol(records: Mapping[str, list[dict]]) -> str:
          [("pre-registration", "a pilot fixes the sample size; the confirmatory run uses fresh seeds"),
           ("what is rated", f"{len(prereg)} of {len(benches)} benches are pre-registered; "
                             "only those feed a rating"),
+          ("clustering", "the ten matchups, not the pairs, are the sampled unit: the interval "
+                         "bootstraps whole matchups and the sign test counts them"),
           ("output", "sweeps A&ndash;B, a p-value, and a Bradley-Terry rating vs the reference"),
           ("records", " ".join(_rid(r["id"]) for r in benches) or _na("none"))]),
+    ]
+    cards += [
+        (KIND_COLORS["corpus"], "d &middot; one-sided dice, centred on a version", "corpus",
+         "<b>Is the neighbourhood of a candidate still uphill?</b> The corpus above rolls both leeks "
+         "around the reference, which measures the slope where the reference stands and says nothing "
+         "about where a candidate stands. A <b>one-sided</b> run randomises team 1 only and leaves "
+         "team 2 playing the centre exactly, so every fight is a candidate-neighbour against the "
+         "candidate itself and the regression reads the slope at the new point.",
+         [("command", '<span class="mono">perturb collect --base v001-tp80-hpt05-rel3 --one-sided '
+                      '--log-range 0.336</span>'),
+          ("dice", "log-uniform &times;[1/1.4, 1.4] &mdash; a narrow roll, because the question is "
+                   "local: is there a step left to take from here"),
+          ("reads as", "the same fit, but its &beta; is the slope at the candidate, not at the reference"),
+          ("status", _na("not run yet: no corpus is centred on a version"))]),
+        (KIND_COLORS["fit"], "e &middot; per-archetype fits", "fit",
+         "<b>Does one weight set fit every build?</b> A single &beta; per constant is an average over "
+         "the roster, and the roster is half strength builds and half magic builds. Fitting the same "
+         "corpus split by the <b>own</b> build's archetype says whether a direction is one setting for "
+         "everyone or two settings averaged into a compromise &mdash; which is the difference between "
+         "tuning the reference and needing specialist versions.",
+         [("command", '<span class="mono">perturb fit --by own</span> '
+                      '(<span class="mono">--by enemy</span> splits by the opponent instead)'),
+          ("split", "strength / magic &ge; 300, the same split the ladder survey reports"),
+          ("watch for", "a coefficient whose two intervals do not overlap: that is a specialist, not a "
+                        "weight"),
+          ("status", _na("no fit record carries a per-archetype breakdown yet"))]),
+        (KIND_COLORS["panel"], "f &middot; screening from a ladder pool", "panel",
+         "<b>Where does the panel come from, and is it independent of the fit?</b> The screen can draw "
+         "its matchups from a ladder survey rather than from the roster the corpus was collected on, "
+         "which is what makes a panel <b>held out</b>: the builds the weights were fitted against and "
+         "the builds they are judged on are then different sets. The panel in use today is <b>not held "
+         f"out</b> &mdash; {held_words} &mdash; so its bench measures the same population the weights "
+         "were tuned to.",
+         [("command", '<span class="mono">bench screen --roster data/ladder_20260825.json --pool solo</span>'),
+          ("pools", "<span class=\"mono\">solo</span> top ladder leeks, "
+                    "<span class=\"mono\">farmer</span> squads, <span class=\"mono\">team</span> "
+                    "compositions &mdash; the last two are not benchable yet"),
+          ("held out", "recorded on each new bench as builds, overlap, rosters; older records have it "
+                       "recomputed from the panel and corpus files"),
+          ("status", _na("the current panel came from the fitted roster: not held out"))]),
     ]
     card_html = "".join(
         f'<div class="rec proto-card" style="border-left-color:{color}">'
@@ -1222,6 +1529,27 @@ def _protocol(records: Mapping[str, list[dict]]) -> str:
     missing is shown as <span class="na">not recorded</span> rather than guessed.</span></div>
 </div></div>"""
 
+    rule = L.CONFIRMATION_RULE
+    rule_html = f"""<div class="rec" style="border-left-color:{WARN}">
+<div class="rec-head"><span class="rec-title">The confirmation rule</span>{_pill('advisory', WARN)}</div>
+<p class="proto-prose">A version is called <b>confirmed</b> only when all four hold. Nothing enforces
+them: the rule is written into the ledger as data, checked on every render, and shown as ticks on the
+leaderboard, but the status field is set by hand. It exists so that &ldquo;the interval cleared
+zero&rdquo; stops being the whole argument.</p>
+<div class="factlist proto">
+  <div><span class="k">matchups</span><span>at least <b>{rule['min_matchups']}</b> distinct build
+    matchups across the pre-registered benches. Ten matchups is what the current panel holds, and one
+    of them can carry a quarter of the sweeps; twenty is the point at which the cluster bootstrap has
+    something to resample.</span></div>
+  <div><span class="k">pre-registered</span><span>the sample size was fixed from a pilot, on seeds
+    disjoint from the confirmatory run, before any of its data was seen.</span></div>
+  <div><span class="k">held out</span><span>the panel's builds are <b>not</b> in the roster the weights
+    were fitted on. Otherwise the bench asks whether the fit fitted, not whether it generalises.</span></div>
+  <div><span class="k">CI clears 0</span><span>the <b>matchup-clustered</b> 90% interval stays on one
+    side of zero. The pair-level interval does not count: it assumes the pairs inside a matchup are
+    independent draws, which they are not.</span></div>
+</div></div>"""
+
     glossary = [
         ("seat", "which of the two builds an AI plays. Swapping the seats is what makes a pair."),
         ("pair", "one seed, played twice with the AIs swapped between the two builds."),
@@ -1231,6 +1559,9 @@ def _protocol(records: Mapping[str, list[dict]]) -> str:
         ("pre-registered", "the sample size was fixed before the data was seen. Only these benches are rated."),
         ("panel", "the fixed set of build matchups a bench is played on."),
         ("rating", "log-odds that a version sweeps a discordant pair against the reference; 0 is indistinguishable."),
+        ("clustered", "counted with the matchup as the sampled unit, not the pair. Wider, and honest."),
+        ("held out", "of a panel: none of its builds is in the roster the weights were fitted on."),
+        ("concentration", "how much of the winning side's sweeps one matchup supplies."),
     ]
     gloss_html = ('<div class="rec"><div class="rec-head"><span class="rec-title">Words this page uses'
                   '</span></div><div class="gloss">'
@@ -1240,19 +1571,21 @@ def _protocol(records: Mapping[str, list[dict]]) -> str:
     howto = _howto(
         'Three procedures produce every number here, and they run in this order: a <b>corpus</b> of '
         'randomised-weight fights feeding a regression, a <b>screen</b> that finds the matchups worth '
-        'benching, and a <b>paired bench</b> that compares two versions on them. Every record '
-        'elsewhere on the page carries the one-line version of this, and its build list folded into '
-        'a <span class="mono">details</span>.')
+        'benching, and a <b>paired bench</b> that compares two versions on them. Three more '
+        '(<b>d</b>&ndash;<b>f</b>) exist in the tools and have not been run yet. Every record elsewhere '
+        'on the page carries the one-line version of this, and its build list folded into a '
+        '<span class="mono">details</span>.')
     aside = ('<div class="aside-k">Procedure</div>'
-             + _legend([("a — corpus and fit", KIND_COLORS["corpus"]),
-                        ("b — screening", KIND_COLORS["panel"]),
-                        ("c — bench", KIND_COLORS["bench"])]))
+             + _legend([("a, d — corpus and fit", KIND_COLORS["corpus"]),
+                        ("b, f — screening", KIND_COLORS["panel"]),
+                        ("c — bench", KIND_COLORS["bench"]),
+                        ("e — per-archetype fit", KIND_COLORS["fit"])]))
     return f"""{_head(howto, aside)}
 <div class="flowwrap">{_flow_svg()}</div>
-<h3>The three procedures</h3>
+<h3>The three procedures <span class="h3-sub">plus three the tools support and nothing has run yet</span></h3>
 <div class="cards3">{card_html}</div>
 <h3>What every number shares</h3>
-<div class="cards2">{fixed}{gloss_html}</div>
+<div class="cards2">{rule_html}{fixed}{gloss_html}</div>
 """
 
 
@@ -1410,6 +1743,7 @@ h3.flush {{ margin-top: 0; }}
 .factlist.proto .k {{ width: 128px; }}
 .factlist.proto > div {{ align-items: baseline; }}
 .factlist.proto > div > span:last-child {{ max-width: 78ch; }}
+.factlist .na {{ white-space: normal; }}
 table.grid.builds td.side {{ color: var(--muted); font-size: 12px; }}
 table.grid.builds tr.mfirst td {{ border-top: 1px solid var(--line); }}
 table.grid.builds tbody tr:first-child td {{ border-top: 0; }}
@@ -1444,13 +1778,61 @@ td.diff {{ min-width: 280px; }}
 /* The leaderboard is the one table that has to fit the fold, so its geometry is
    stated rather than guessed: the interval column gets the ruler's width, and
    the diff column takes whatever is left over. */
-table.lb col.c-name {{ width: 214px; }}
-table.lb col.c-status {{ width: 122px; }}
-table.lb col.c-rating {{ width: 148px; }}
-table.lb col.c-ci {{ width: {CI_W + 28}px; }}
-table.lb col.c-pairs {{ width: 134px; }}
-table.lb col.c-ids {{ width: 148px; }}
-table.lb col.c-health {{ width: 148px; }}
+table.lb col.c-name {{ width: 196px; }}
+table.lb col.c-status {{ width: 112px; }}
+table.lb col.c-rating {{ width: 146px; }}
+table.lb col.c-ci {{ width: {CI_W + 24}px; }}
+table.lb col.c-pairs {{ width: 96px; }}
+table.lb col.c-rule {{ width: 212px; }}
+table.lb col.c-ids {{ width: 116px; }}
+table.lb col.c-health {{ width: 156px; }}
+table.lb td, table.lb thead th {{ padding-left: 9px; padding-right: 9px; }}
+.faintline {{ color: var(--faint); }}
+
+/* --- confirmation ticks, health ---------------------------------------- */
+.rulecell {{ display: flex; align-items: baseline; gap: 8px; }}
+.rulecell > b {{ font-size: 15px; flex: none; }}
+/* Two by two rather than a four-line list: the row keeps a table's height and
+   the four criteria still read as one block. */
+.ticks {{ display: grid; grid-template-columns: repeat(2, max-content); gap: 3px 12px;
+          font-size: 12px; }}
+.tick {{ display: inline-flex; align-items: baseline; gap: 4px; color: var(--muted);
+         white-space: nowrap; cursor: help; }}
+.tick i {{ font-style: normal; font-size: 11px; }}
+.tick.ok i {{ color: {GOOD}; }}
+.tick.no i {{ color: {BAD}; }}
+.tick.ok {{ color: var(--text2); }}
+.healthcell {{ display: inline-flex; flex-wrap: wrap; gap: 2px 16px; font-size: 13px;
+               color: var(--text2); cursor: help; }}
+.healthcell .hline {{ display: inline-flex; align-items: baseline; gap: 6px; }}
+/* Every number stays whole: the line may break between the label and its value
+   but never inside `0.52 / 0.48`. */
+.healthcell .hline > * {{ white-space: nowrap; }}
+.healthcell .k {{ color: var(--muted); font-size: 11px; text-transform: uppercase;
+                  letter-spacing: .07em; }}
+table.lb .healthcell {{ flex-direction: column; gap: 3px; font-size: 12.5px; }}
+table.lb .healthcell .hline {{ flex-wrap: wrap; row-gap: 0; }}
+.healthcell.bad {{ border-left: 2px solid {BAD}; padding-left: 8px; }}
+.pchip.ok {{ border-color: {GOOD}55; background: {GOOD}12; }}
+.pchip.ok .pk {{ color: {GOOD}; }}
+.pchip.no {{ border-color: {BAD}55; background: {BAD}12; }}
+.pchip.no .pk {{ color: {BAD}; }}
+
+/* --- clustered block --------------------------------------------------- */
+/* The two readings of one bench, side by side: the numbers on the left, the
+   per-matchup dots on the right, because the point of the dots is to say what
+   the pooled number on the left is an average of. */
+.clustered {{ display: grid; grid-template-columns: minmax(0, 1fr) max-content; gap: 10px 26px;
+              align-items: start; margin-top: 12px; padding: 12px 14px; background: #131a29;
+              border: 1px solid var(--line-soft); border-radius: 9px; }}
+.clustered .factlist > div {{ gap: 10px; }}
+.clustered .factlist .k {{ width: 118px; }}
+.clustered .factlist .sub {{ white-space: normal; }}
+.clustered .note {{ margin-top: 6px; max-width: 44ch; }}
+svg.strip {{ display: block; margin-top: 4px; }}
+svg.strip text.axis {{ font-size: 10.5px; }}
+th.vcol .vname {{ display: block; }}
+th.vcol .vstatus {{ display: block; margin-top: 4px; }}
 table.coef td.tight, table.lb td.tight {{ width: 1px; }}
 td.ref-val {{ color: var(--text2); }}
 td.over {{ color: var(--text); font-weight: 600; }}
@@ -1581,7 +1963,15 @@ footer {{ color: var(--faint); font-size: 12.5px; margin-top: 36px; border-top: 
   /* The ruler's own caption is the widest single word in the row; letting it
      take two lines is what buys the format column its space. */
   table.lb th.axis-th {{ white-space: normal; }}
-  td.diff {{ min-width: 170px; }}
+  td.diff {{ min-width: 148px; }}
+  /* Ten columns do not fit a 1300px window with the ticks spread out, so the
+     rule column stacks them, the two wide tables take their padding back and
+     the diff gives up its minimum. Past that the .tw scroller takes over. */
+  table.lb .ticks {{ grid-template-columns: max-content; gap: 1px; }}
+  table.lb td, table.lb thead th,
+  table.coef td, table.coef thead th {{ padding-left: 6px; padding-right: 6px; }}
+  table.lb .healthcell {{ font-size: 12px; }}
+  .clustered {{ grid-template-columns: minmax(0, 1fr); }}
 }}
 @media (max-width: 1180px) {{
   .wrap {{ padding: 22px 18px 60px; }}
@@ -1684,6 +2074,7 @@ def build_html(panel_effect: bool = True, boot: int = 200) -> str:
     # A bench names its panel by file path; the panel record is what has an id.
     panel_ids = {str(p.get("path", "")): p["id"] for p in records["panel"]}
     ratings = L.rate(benches, panel_effect=panel_effect, boot=boot)
+    rules = {name: L.meets_rule(name, benches, ratings) for name in versions if name != L.REFERENCE}
     data_dir = get_paths().data_dir
 
     rated = [r for k, r in ratings.items() if k != L.REFERENCE]
@@ -1712,7 +2103,7 @@ def build_html(panel_effect: bool = True, boot: int = 200) -> str:
         best_sub, evidence = "nothing rated yet", "0"
 
     views = [
-        ("leaderboard", "Leaderboard", _leaderboard(versions, ratings, benches)),
+        ("leaderboard", "Leaderboard", _leaderboard(versions, ratings, benches, rules)),
         ("coefficients", "Coefficients", _coefficients(versions, records["fit"])),
         ("benches", "Benches", _bench_matrix(benches, panel_ids)),
         ("lineage", "Lineage", _lineage(versions, ratings)),
@@ -1748,15 +2139,16 @@ def build_html(panel_effect: bool = True, boot: int = 200) -> str:
     <span class="sep">&middot;</span>rendered {_date.today().isoformat()}</div>
 </header>
 <div class="top">
-{_verdict(best, versions)}
+{_verdict(best, versions, rules)}
 <div class="kpis">
   <div class="kpi"><div class="k-label">best version vs reference</div>
     <div class="k-value num" style="color:{best_color}">{best_value}</div>
     <div class="k-sub">{best_sub}</div>
     <div class="k-art">{best_art}</div></div>
   <div class="kpi"><div class="k-label">evidence behind it</div>
-    <div class="k-value num">{evidence}</div>
-    <div class="k-sub">discordant pairs benched</div></div>
+    <div class="k-value num">{best.n_matchups if best else 0}<span style="color:{MUTED};font-size:17px">
+      &nbsp;matchups</span></div>
+    <div class="k-sub">{evidence} discordant pairs, the clustered unit</div></div>
   <div class="kpi"><div class="k-label">coefficients with a fit</div>
     <div class="k-value num">{coef_known}<span style="color:{MUTED};font-size:17px"> / {len(coef_names)}</span></div>
     <div class="k-sub">{coef_resolved} resolved &middot; {coef_counts['flat']} still flat</div>
@@ -1769,7 +2161,10 @@ def build_html(panel_effect: bool = True, boot: int = 200) -> str:
 <nav class="tabbar" role="tablist">{tabs}</nav>
 {bodies}
 <footer>Ratings use pre-registered benches only, panel effects
-{"on" if panel_effect else "off"}, {boot} bootstrap draws over the discordant pairs.
+{"on" if panel_effect else "off"}, {boot} bootstrap draws resampling whole <b>matchups</b>; the
+pair-level interval is drawn the same number of times and shown in grey beside it. A bench's own
+sweep share is bootstrapped {L.BOOT_MATCHUP:,} times over its matchups, seed {L.BOOT_SEED}, so two
+renders of this page agree.
 Written by <span class="mono">python -m src.tuning.dashboard</span> from
 <span class="mono">data/versions/</span> and <span class="mono">data/ledger/</span>; no fight is played
 and no variant is materialised to render it.</footer>
