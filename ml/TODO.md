@@ -92,15 +92,19 @@ replayed): `data/danger_20260824_*.csv`, `data/danger_after_*.csv`.
 
 ## 2. Tuning harness — active
 
-**Where it stands (2026-08-25, evening).** The state fit hit its ceiling (it
-measures the value of *having* a stat, and every recorded state or move of a
-deterministic policy is a function of the situation). The way past it is
+**Where it stands (2026-08-25, end of day).** The state fit hit its ceiling
+(it measures the value of *having* a stat, and every recorded state or move
+of a deterministic policy is a function of the situation). The way past it is
 randomisation: `src/tuning/perturb.py` plays fights in which every
-ENTITY_LEEK coefficient is multiplied by its own log-uniform factor in
-[1/3, 3], then regresses the outcome on own-minus-enemy log factors. 6,000
-roster fights gave three robust directions — **TP up, HPTIME down, RELSHIELD
-down** — and a candidate (TP 80, HPTIME 0.5, RELSHIELD 3) that a
-pre-registered 700-pair bench confirmed at p = 0.001. Carnet lesson 6.
+ENTITY_LEEK coefficient is multiplied by its own log-uniform factor, then
+regresses the outcome on own-minus-enemy log factors. 6,000 roster fights
+gave three robust directions — **TP up, HPTIME down, RELSHIELD down** — and
+a candidate `v001-tp80-hpt05-rel3` (TP 80, HPTIME 0.5, RELSHIELD 3) that a
+700-pair bench favoured 108–62. Read at the right unit (10 matchups, one of
+them 25–0) that is a clustered interval of [+0.08, +1.10] and 2 of the 4
+confirmation criteria: **v001 is piloted, not confirmed.** Nothing ships;
+`tagadalive` stays the reference and every version is an override set
+benched against it (ledger + dashboard, §3 of this list and carnet 6/7).
 
 Tools: `src/tuning/` — `probes` (experiment code as patches; tagadalive is
 never edited), `variant` (constants + patches into a playable copy), `texel`
