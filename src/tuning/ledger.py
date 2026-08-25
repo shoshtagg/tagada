@@ -33,8 +33,10 @@ two can be compared. Benches that were not pre-registered are stored and shown
 but never rated: their sample size was chosen after looking at the data.
 
 `CONFIRMATION_RULE` and `meets_rule()` write down what it takes to call a
-version confirmed -- enough matchups, pre-registered, a held-out panel, and a
-clustered interval that clears zero. The rule is advisory and reported; the
+version confirmed -- enough matchups, pre-registered, a held-out panel, a
+clustered interval that clears zero, and a search the candidate did not
+truncate (it evaluates about as many combos as the reference and does not hit
+the op ceiling). The rule is advisory and reported; the
 status field is set by hand.
 
     python -m src.tuning.ledger versions
@@ -568,7 +570,40 @@ CONFIRMATION_RULE = {
     "preregistered": True,           # sample size fixed before the data was seen
     "held_out": True,                # the panel's builds are not in the roster the weights were fitted on
     "clustered_ci_clears_zero": True,  # the matchup-clustered 90% interval stays one side of 0
+    "min_evaluation_ratio": 0.9,     # candidate's median combos evaluated per turn / reference's, on the same bench
+    "max_ops_over_95": 0.1,          # share of the candidate's turns that reached 95% of the op budget
 }
+
+
+def _search_intact(version: str, benches: Sequence[Mapping[str, Any]]) -> dict:
+    """The evaluation-count gate: a weight change can shrink the search (fewer combos
+    evaluated per turn, or turns that run into the op ceiling) without any score
+    being wrong, and a bench cannot tell that apart from a better policy. Read
+    from the health block of each bench: the candidate side's median combos per
+    turn over the opponent side's, and its share of turns over 95% of budget."""
+    min_ratio = float(CONFIRMATION_RULE["min_evaluation_ratio"])
+    max_over = float(CONFIRMATION_RULE["max_ops_over_95"])
+    worst_ratio, worst_over, errors, n = None, 0.0, 0, 0
+    for b in benches:
+        health = b.get("health")
+        if not isinstance(health, Mapping) or not health:
+            continue
+        side = "a" if b.get("a") == version else "b"
+        mine, other = health.get(side) or {}, health.get("b" if side == "a" else "a") or {}
+        if mine.get("combos_median") is None or not other.get("combos_median"):
+            continue
+        n += 1
+        ratio = float(mine["combos_median"]) / float(other["combos_median"])
+        worst_ratio = ratio if worst_ratio is None else min(worst_ratio, ratio)
+        worst_over = max(worst_over, float(mine.get("ops_over_95") or 0.0))
+        errors += int(mine.get("errors") or 0)
+    if n == 0:
+        return {"pass": False, "evidence": "no bench with per-side health on this version"}
+    ok = worst_ratio >= min_ratio and worst_over <= max_over and errors == 0
+    return {"pass": ok,
+            "evidence": (f"combos per turn {worst_ratio:.2f}x the opponent's at worst ({min_ratio:g} required), "
+                         f"{worst_over:.0%} of turns over 95% of budget ({max_over:.0%} allowed), "
+                         f"{errors} errors, over {n} instrumented bench{'es' if n != 1 else ''}")}
 
 
 def meets_rule(version: str, benches: Sequence[Mapping[str, Any]] | None = None,
@@ -610,6 +645,8 @@ def meets_rule(version: str, benches: Sequence[Mapping[str, Any]] | None = None,
         crit["clustered_ci_clears_zero"] = {
             "pass": lo > 0 or hi < 0,
             "evidence": f"clustered 90% interval [{lo:+.3f}, {hi:+.3f}] over {r.n_matchups} matchups"}
+
+    crit["search_intact"] = _search_intact(version, prereg or mine)
 
     return {"version": version, "rule": dict(CONFIRMATION_RULE), "criteria": crit,
             "passes": all(c["pass"] for c in crit.values()),

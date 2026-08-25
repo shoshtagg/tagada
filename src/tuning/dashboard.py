@@ -394,6 +394,8 @@ def _verdict(best: L.Rating | None, versions: Mapping[str, dict],
             says.append("panel not held out")
         if "clustered_ci_clears_zero" in missing:
             says.append("the clustered interval does not clear zero")
+        if "search_intact" in missing:
+            says.append("the search is smaller than the reference's")
         color = WARN if lo > 0 else color
         rule_bit = (f' Not confirmed: {_esc("; ".join(says))} '
                     f'(<b>{report["met"]}</b> of {report["of"]} criteria met, '
@@ -412,10 +414,11 @@ def _verdict(best: L.Rating | None, versions: Mapping[str, dict],
 
 # ------------------------------------------------ rule, health, held out
 
-# The four confirmation criteria, in the order they are checked, with the label
-# the narrow leaderboard column uses. The keys are ledger.CONFIRMATION_RULE's.
+# The five confirmation criteria, in the order they are checked, with the label
+# the narrow leaderboard column uses. The keys are ledger.meets_rule's.
 RULE_LABELS = {"min_matchups": "matchups", "preregistered": "pre-registered",
-               "held_out": "held out", "clustered_ci_clears_zero": "CI clears 0"}
+               "held_out": "held out", "clustered_ci_clears_zero": "CI clears 0",
+               "search_intact": "search intact"}
 
 # Bench health was not logged before this date, so a record without it is not a
 # broken run -- it is one the instrumentation predates.
@@ -423,7 +426,7 @@ HEALTH_SINCE = "2026-08-25"
 
 
 def _rule_cell(report: Mapping[str, Any] | None) -> str:
-    """The four criteria as ticks, so an unconfirmed lead says what it is missing."""
+    """The five criteria as ticks, so an unconfirmed lead says what it is missing."""
     if not report or not report.get("criteria"):
         return _na("not checked")
     ticks = []
@@ -664,7 +667,7 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
         '<b>bootstrapped by matchup</b> &mdash; whole build matchups are drawn with replacement, '
         'because that is the unit the panel screen sampled and pairs inside one matchup are not '
         'independent. The older pair-level interval sits under it in grey and is narrower than the '
-        'evidence warrants. <b>Meets rule</b> is the four confirmation criteria, none of which is '
+        'evidence warrants. <b>Meets rule</b> is the five confirmation criteria, none of which is '
         'automatic: status is set by hand.')
     legend = _legend([("interval clears zero (better)", GOOD),
                       ("interval straddles zero (undecided)", SLATE),
@@ -675,7 +678,10 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
             ("matchups", f"at least {L.CONFIRMATION_RULE['min_matchups']} distinct build matchups"),
             ("pre-registered", "the sample size fixed before the data was seen"),
             ("held out", "the panel's builds absent from the roster the weights were fitted on"),
-            ("CI clears 0", "the matchup-clustered 90% interval stays one side of zero")))
+            ("CI clears 0", "the matchup-clustered 90% interval stays one side of zero"),
+            ("search intact", f"the candidate evaluates at least {L.CONFIRMATION_RULE['min_evaluation_ratio']:g}x "
+                              f"the reference's combos per turn, with at most "
+                              f"{L.CONFIRMATION_RULE['max_ops_over_95']:.0%} of turns at the op ceiling")))
     return f"""
 {_head(howto, f'<div class="aside-k">Interval colour</div>{legend}'
               f'<div class="aside-k">Meets rule</div>{rule_legend}')}
@@ -1532,7 +1538,7 @@ def _protocol(records: Mapping[str, list[dict]]) -> str:
     rule = L.CONFIRMATION_RULE
     rule_html = f"""<div class="rec" style="border-left-color:{WARN}">
 <div class="rec-head"><span class="rec-title">The confirmation rule</span>{_pill('advisory', WARN)}</div>
-<p class="proto-prose">A version is called <b>confirmed</b> only when all four hold. Nothing enforces
+<p class="proto-prose">A version is called <b>confirmed</b> only when all five hold. Nothing enforces
 them: the rule is written into the ledger as data, checked on every render, and shown as ticks on the
 leaderboard, but the status field is set by hand. It exists so that &ldquo;the interval cleared
 zero&rdquo; stops being the whole argument.</p>
@@ -1548,6 +1554,11 @@ zero&rdquo; stops being the whole argument.</p>
   <div><span class="k">CI clears 0</span><span>the <b>matchup-clustered</b> 90% interval stays on one
     side of zero. The pair-level interval does not count: it assumes the pairs inside a matchup are
     independent draws, which they are not.</span></div>
+  <div><span class="k">search intact</span><span>on every instrumented bench the candidate's median
+    combos evaluated per turn is at least <b>{rule['min_evaluation_ratio']:g}&times;</b> the reference's,
+    at most <b>{rule['max_ops_over_95']:.0%}</b> of its turns reach 95% of the op budget, and it logs no
+    error. A weight change can truncate the search without any score being wrong, and a bench alone
+    cannot tell a smaller search from a worse policy.</span></div>
 </div></div>"""
 
     glossary = [
