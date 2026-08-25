@@ -115,8 +115,10 @@ def collect(roster: Path, fights: int, first_seed: int, turns: int, jobs: int | 
     if record:
         from src.tuning import ledger as L
 
-        rec = L.append_record("corpus", {"kind": "perturb", "base": base, "roster": str(roster),
+        rec = L.append_record("corpus", {"kind": "perturb", "format": "1v1", "base": base, "roster": str(roster),
                                          "fights": len(jobs_list) - failed, "rows": n_rows,
+                                         "seeds": {"first": first_seed, "count": fights // 2}, "turns": turns,
+                                         "rng_seed": rng_seed, "pairing": "random distinct pairs, one seed per pair, both orientations",
                                          "factor_range": log_range if log_range is not None else DEFAULT_LOG_RANGE,
                                          "path": str(out), "notes": notes})
         print(f"ledger corpus {rec['id']}", file=sys.stderr)
@@ -298,7 +300,8 @@ def main() -> int:
                 rec = L.append_record("fit", {"kind": "perturb", "corpus": str(args.csv), "base": args.base,
                                               "n_fights": res.n_fights, "beta": res.beta, "ci": res.ci,
                                               "gamma": res.gamma, "gamma_ci": res.gamma_ci, "peak": peak,
-                                              "fixed_effects": args.fe, "notes": args.notes})
+                                              "fixed_effects": args.fe, "boot": args.boot, "l2": args.l2,
+                                              "curvature": bool(args.curvature), "notes": args.notes})
                 print(f"ledger fit {rec['id']}", file=sys.stderr)
             if args.json:
                 print(json.dumps({"beta": res.beta, "ci": res.ci, "gamma": res.gamma, "gamma_ci": res.gamma_ci,

@@ -117,9 +117,10 @@ def screen(roster_path: Path, pairs: int, seeds: int, first_seed: int, turns: in
                                "noisy_ai": noisy}, "matchups": kept, "all": rows}, indent=1))
     print(f"-> {out}", file=sys.stderr)
     if record:
-        rec = L.append_record("panel", {"path": str(out), "roster": str(roster_path),
+        rec = L.append_record("panel", {"format": "1v1", "path": str(out), "roster": str(roster_path),
                                         "screen": {"seeds": seeds, "first_seed": first_seed, "noisy_ai": noisy,
-                                                   "screened": len(rows), "kept": len(kept)},
+                                                   "screened": len(rows), "kept": len(kept),
+                                                   "turns": turns, "rng_seed": rng_seed},
                                         "matchups": kept, "fights": len(js), "notes": notes})
         print(f"ledger panel {rec['id']}", file=sys.stderr)
 
@@ -155,6 +156,7 @@ def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, tur
         rec = L.append_record("bench", {
             "a": version_a or L.version_of_ai(ai_a) or ai_a,
             "b": version_b or L.version_of_ai(ai_b) or ai_b,
+            "format": "1v1", "ai_a": ai_a, "ai_b": ai_b, "turns": turns, "alpha": alpha,
             "panel": str(panel_path), "seeds": {"first": first_seed, "count": seeds},
             "preregistered": bool(preregistered), "per_matchup": per_matchup,
             "totals": {"pairs": n, "sweep_a": sa, "sweep_b": sb, "split": n - sa - sb, "p": p},
