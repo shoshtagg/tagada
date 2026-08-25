@@ -145,35 +145,10 @@ def _pairs(jobs, fights) -> dict[int, list[str]]:
     return verdicts
 
 
-def _load_pool(path: Path, pool: str | None) -> dict:
-    """A roster file, or a ladder file (`src.tuning.ladder`) restricted to one of its
-    panels: `solo` (top leeks), `farmer` or `team` (every leek of those squads).
-    Ladder builds get the roster op budget from the newest roster on disk."""
-    data = json.loads(path.read_text())
-    if "panels" not in data:
-        return R.load(path)
-    if pool not in data["panels"]:
-        raise TagadAIError(f"{path} is a ladder file; pass --pool solo|farmer|team")
-    leeks = {int(k): v for k, v in data["leeks"].items()}
-    if pool == "solo":
-        ids = [p["leek"] for p in data["panels"]["solo"]]
-    else:
-        ids = [i for p in data["panels"][pool] for i in p["leeks"]]
-    seen, builds = set(), []
-    for i in ids:
-        if i not in seen:
-            seen.add(i)
-            builds.append(leeks[i])
-    rosters = sorted(Path("data").glob("roster_*.json"))
-    budget = R.load(rosters[-1]) if rosters else {"cores": 22, "ram": 28}
-    return {"date": data["date"], "cores": budget["cores"], "ram": budget["ram"], "leeks": builds,
-            "source": f"{path}:{pool}"}
-
-
 def screen(roster_path: Path, pairs: int, seeds: int, first_seed: int, turns: int, jobs: int | None,
            out: Path, rng_seed: int, log_range: float | None, keep: int, record: bool = True,
            notes: str = "", pool: str | None = None) -> None:
-    roster = _load_pool(roster_path, pool)
+    roster = R.load_pool(roster_path, pool)
     rng = random.Random(rng_seed)
     matchups = [tuple(rng.sample(roster["leeks"], 2)) for _ in range(pairs)]
     noisy = probe_ai(log_range)

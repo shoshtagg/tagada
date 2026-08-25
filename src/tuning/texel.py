@@ -113,11 +113,13 @@ def _panel_jobs(pairs: list[str], seeds: int, first_seed: int, turns: int, ai: s
     return jobs_list
 
 
-def _roster_jobs(roster_path: Path, fights: int, first_seed: int, turns: int, ai: str, rng_seed: int):
-    """Random distinct pairs from the roster, both orientations, one seed per pair."""
+def _roster_jobs(roster_path: Path, fights: int, first_seed: int, turns: int, ai: str, rng_seed: int,
+                 pool: str | None = None):
+    """Random distinct pairs from the roster (or one panel of a ladder file), both
+    orientations, one seed per pair."""
     import random
     from src.tuning import roster as R
-    roster = R.load(roster_path)
+    roster = R.load_pool(roster_path, pool)
     leeks = roster["leeks"]
     if len(leeks) < 2:
         raise TagadAIError(f"{roster_path} holds {len(leeks)} builds; need at least 2")

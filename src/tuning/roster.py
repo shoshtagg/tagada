@@ -104,6 +104,33 @@ def load(path: Path) -> dict:
     return json.loads(Path(path).read_text())
 
 
+def load_pool(path: Path, pool: str | None = None) -> dict:
+    """A roster file, or a ladder file (`src.tuning.ladder`) restricted to one of its
+    panels: `solo` (top leeks), `farmer` or `team` (every leek of those squads).
+    Ladder builds get the roster op budget from the newest roster on disk."""
+    data = load(path)
+    if "panels" not in data:
+        if pool:
+            raise TagadAIError(f"{path} is a roster file; --pool applies to ladder files")
+        return data
+    if pool not in data["panels"]:
+        raise TagadAIError(f"{path} is a ladder file; pass --pool solo|farmer|team")
+    leeks = {int(k): v for k, v in data["leeks"].items()}
+    if pool == "solo":
+        ids = [p["leek"] for p in data["panels"]["solo"]]
+    else:
+        ids = [i for p in data["panels"][pool] for i in p["leeks"]]
+    seen, builds = set(), []
+    for i in ids:
+        if i not in seen:
+            seen.add(i)
+            builds.append(leeks[i])
+    rosters = sorted(Path("data").glob("roster_*.json"))
+    budget = load(rosters[-1]) if rosters else {"cores": 22, "ram": 28}
+    return {"date": data["date"], "cores": budget["cores"], "ram": budget["ram"], "leeks": builds,
+            "source": f"{path}:{pool}"}
+
+
 def entity(roster: dict, build: dict, team: int, ai: str) -> dict:
     """A roster build as a scenario entity, on the roster's shared op budget."""
     e = {k: v for k, v in build.items() if k not in ("source", "live_cores", "live_ram")}

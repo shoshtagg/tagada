@@ -93,10 +93,10 @@ def parse_probe_lines(result: dict) -> list[dict]:
 
 def collect(roster: Path, fights: int, first_seed: int, turns: int, jobs: int | None, out: Path,
             rng_seed: int = 0, log_range: float | None = None, base: str = "reference",
-            record: bool = True, notes: str = "", one_sided: bool = False) -> int:
+            record: bool = True, notes: str = "", one_sided: bool = False, pool: str | None = None) -> int:
     ai = probe_ai(log_range, base, one_sided)
     print(f"probe AI: {ai}", file=sys.stderr)
-    jobs_list = _roster_jobs(roster, fights, first_seed, turns, ai, rng_seed)
+    jobs_list = _roster_jobs(roster, fights, first_seed, turns, ai, rng_seed, pool)
     out.parent.mkdir(parents=True, exist_ok=True)
     n_rows = failed = 0
     with GeneratorPool(workers=jobs) as gen, open(out, "w", newline="") as fh:
@@ -122,7 +122,7 @@ def collect(roster: Path, fights: int, first_seed: int, turns: int, jobs: int | 
         from src.tuning import ledger as L
 
         rec = L.append_record("corpus", {"kind": "perturb", "format": "1v1", "base": base, "roster": str(roster),
-                                         "one_sided": one_sided,
+                                         "pool": pool, "one_sided": one_sided,
                                          "fights": len(jobs_list) - failed, "rows": n_rows,
                                          "seeds": {"first": first_seed, "count": fights // 2}, "turns": turns,
                                          "rng_seed": rng_seed, "pairing": "random distinct pairs, one seed per pair, both orientations",
@@ -217,7 +217,9 @@ def _archetypes(roster_path: Path) -> dict[str, str]:
     """Build label (`Name#id`) -> damage type, as src/tuning/ladder.py classifies it."""
     from src.tuning.ladder import damage_type
     from src.tuning import roster as R
-    return {f"{b['name']}#{b['id']}": damage_type(b) for b in R.load(roster_path)["leeks"]}
+    data = R.load(roster_path)
+    leeks = data["leeks"].values() if "panels" in data else data["leeks"]   # ladder file or roster
+    return {f"{b['name']}#{b['id']}": damage_type(b) for b in leeks}
 
 
 def fit(path: Path, l2: float = 1e-4, fixed_effects: str = "build", boot: int = 200, rng_seed: int = 0,
@@ -287,7 +289,9 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
     c = sub.add_parser("collect", help="play roster fights with randomised weights and write the CSV")
-    c.add_argument("--roster", type=Path, required=True)
+    c.add_argument("--roster", type=Path, required=True, help="a roster file, or a ladder file with --pool")
+    c.add_argument("--pool", choices=("solo", "farmer", "team"),
+                   help="with a ladder file: which panel's builds to draw pairs from")
     c.add_argument("--fights", type=int, default=4000)
     c.add_argument("--first-seed", type=int, default=1)
     c.add_argument("--turns", type=int, default=64)
@@ -317,7 +321,8 @@ def main() -> int:
     try:
         if args.cmd == "collect":
             collect(args.roster, args.fights, args.first_seed, args.turns, args.jobs, args.csv,
-                    args.rng_seed, args.log_range, args.base, not args.no_record, args.notes, args.one_sided)
+                    args.rng_seed, args.log_range, args.base, not args.no_record, args.notes, args.one_sided,
+                    args.pool)
         else:
             res = fit(args.csv, args.l2, args.fe, args.boot, curvature=args.curvature)
             by = {}
