@@ -8,8 +8,8 @@ stat sums (allies minus enemies). The label stays win/loss only.
     python -m src.tuning.texel collect --roster data/roster.json --fights 1000 --csv data/c.csv
     python -m src.tuning.texel fit --csv data/c.csv --fe build
 
-`collect` plays fights with a tagadalive copy whose `Benchmark.DEBUG_TUNE`
-is on (one `TXL|` line per turn, a few hundred ops). `fit` reports the
+`collect` plays fights with a throwaway tagadalive copy that has the TXL
+probe patched in (src/tuning/probes.py; one line per turn, a few hundred ops). `fit` reports the
 ENTITY_LEEK row normalised to HP = 1 next to the hand-tuned values.
 Fixed effects (`--fe matchup|build|farmer`, sparse) give each identity its
 own intercept so a stat only earns credit from what moves. States are
@@ -35,7 +35,7 @@ from src.localfight.batch import GeneratorPool
 from src.localfight.logs import collect_logs
 from src.localfight.pool import LeekPool
 from src.tools.localfight import build_scenario
-from src.tuning.variant import materialize
+from src.tuning.probes import tune_ai
 
 PROBE_TAG = "TXL|"
 
@@ -63,8 +63,8 @@ CSV_FIELDS = ["matchup", "seed", "orientation", "turn", "logger", "logger_team",
 
 
 def probe_ai() -> str:
-    """The tagadalive copy with the probe compiled in (rebuilt when the source changes)."""
-    return materialize({"DEBUG_TUNE": True})
+    """A tagadalive copy with the TXL probe patched in (src/tuning/probes.py); tagadalive itself is untouched."""
+    return tune_ai()
 
 
 def parse_probe_lines(result: dict) -> list[dict]:

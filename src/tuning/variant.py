@@ -21,7 +21,7 @@ import json
 import re
 import shutil
 from pathlib import Path
-from typing import Mapping, Union
+from typing import Mapping, Sequence, Union
 
 from src.common.config import get_paths
 from src.common.errors import TagadAIError
@@ -64,9 +64,30 @@ def _source_fingerprint(root: Path) -> str:
     return h.hexdigest()
 
 
-def variant_name(overrides: Mapping[str, Value], source_fingerprint: str) -> str:
-    payload = json.dumps({"overrides": dict(sorted(overrides.items())), "source": source_fingerprint}, sort_keys=True)
+Patch = tuple[str, str, str]   # (file relative to the tree, exact old text, new text)
+
+
+def variant_name(overrides: Mapping[str, Value], source_fingerprint: str, patches: Sequence[Patch] = ()) -> str:
+    payload = json.dumps({"overrides": dict(sorted(overrides.items())), "source": source_fingerprint,
+                          "patches": [list(p) for p in patches]}, sort_keys=True)
     return "v-" + hashlib.sha1(payload.encode()).hexdigest()[:12]
+
+
+def apply_patches(tree: Path, patches: Sequence[Patch]) -> None:
+    """Exact-text replacements, each of which must match exactly once.
+
+    This is how experiment-only code (probes, randomisers) reaches a copy of
+    the AI without ever being written into the reference tree.
+    """
+    for rel, old, new in patches:
+        path = tree / rel
+        if not path.is_file():
+            raise TagadAIError(f"patch target {rel} not found in {tree}")
+        text = path.read_text()
+        n = text.count(old)
+        if n != 1:
+            raise TagadAIError(f"patch anchor for {rel} found {n} times; need exactly one: {old[:60]!r}")
+        path.write_text(text.replace(old, new, 1))
 
 
 def rewrite_scalar(tree: Path, name: str, value: Value) -> Path:
@@ -130,12 +151,14 @@ def materialize(
     source: Union[str, Path] = SOURCE,
     variants_dir: Union[Path, None] = None,
     link: bool = True,
+    patches: Sequence[Patch] = (),
 ) -> str:
     """Write (or reuse) the variant tree and return its AI path, e.g. `v-3f9a1c2b4d5e/main`.
 
-    `link` exposes the tree inside the generator directory the way
-    `src.tools.localfight.link_ai_tree` does for the root trees; tests that
-    only check the rewrite pass `link=False`.
+    `patches` are applied to the copy before `overrides`, so an override can
+    target a constant a patch introduced. `link` exposes the tree inside the
+    generator directory the way `src.tools.localfight.link_ai_tree` does for
+    the root trees; tests that only check the rewrite pass `link=False`.
     """
     paths = get_paths()
     src = Path(source) if Path(source).is_absolute() else paths.root / source
@@ -145,9 +168,10 @@ def materialize(
     out_root.mkdir(parents=True, exist_ok=True)
 
     fingerprint = _source_fingerprint(src)
-    name = variant_name(overrides, fingerprint)
+    name = variant_name(overrides, fingerprint, patches)
     dst = out_root / name
-    manifest = {"source": str(src), "source_fingerprint": fingerprint, "overrides": dict(overrides)}
+    manifest = {"source": str(src), "source_fingerprint": fingerprint, "overrides": dict(overrides),
+                "patches": [list(p) for p in patches]}
 
     if dst.is_dir():
         try:
@@ -164,6 +188,7 @@ def materialize(
         shutil.rmtree(tmp)
     shutil.copytree(src, tmp, ignore=shutil.ignore_patterns(*IGNORED))
     try:
+        apply_patches(tmp, patches)
         apply_overrides(tmp, overrides)
     except Exception:
         shutil.rmtree(tmp)

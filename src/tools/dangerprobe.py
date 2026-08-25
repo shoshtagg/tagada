@@ -19,7 +19,7 @@ Everything else it prints (how much was left on the table, how often nothing
 happened) is context for reading the breaches, never a quality signal.
 
     predicted  the Danger of the cell our leek finishes its turn on, logged by
-               the probe block in `tagadalive/main` (Benchmark.DEBUG_DANGER)
+               the DNGP probe that src/tuning/probes.py patches into a copy of the AI
     realized   the HP actually taken off that leek before its next turn, read
                victim-side out of the fight's action list
 
@@ -40,7 +40,6 @@ import argparse
 import csv
 import re
 import json
-import shutil
 import statistics
 import sys
 from collections import defaultdict
@@ -53,10 +52,9 @@ from src.common.errors import TagadAIError
 from src.localfight.pool import LeekPool, LeekRef
 from src.localfight.batch import GeneratorPool
 from src.localfight.runner import RunnerError, run_fight_raw
-from src.tools.localfight import build_scenario, collect_logs, link_ai_tree
+from src.tools.localfight import build_scenario, collect_logs
+from src.tuning.probes import danger_ai
 
-PROBE_TREE = ".dangerprobe"
-PROBE_AI = f"{PROBE_TREE}/main"
 PROBE_TAG = "DNGP|"
 # MapDanger._logEarlyExit's debugW, e.g.
 #   "leek T12 MapDanger Phase2 early exit @4.2M | E:3/7 (JCGloomy:3/7) | S:1/1 | D:0/0"
@@ -95,31 +93,13 @@ HEAL_CODE = 103
 # ------------------------------------------------------------------ AI tree
 
 
-def build_probe_tree(source: str = "tagadalive") -> None:
-    """Copy the AI tree with Benchmark.DEBUG_DANGER flipped to true."""
-    root = get_paths().root
-    src, dst = root / source, root / PROBE_TREE
-    if not src.is_dir():
-        raise TagadAIError(f"No AI tree at {src}")
-    if dst.exists():
-        shutil.rmtree(dst)
-    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+def build_probe_tree(source: str = "tagadalive") -> str:
+    """A copy of the AI tree with the DNGP probe patched in and on; returns its AI path.
 
-    bench = dst / "Services" / "Benchmark"
-    text = bench.read_text()
-    flag = "static final boolean DEBUG_DANGER = false"
-    if flag not in text:
-        raise TagadAIError(
-            f"{bench} has no `{flag}` line -- the probe block in `main` and the "
-            "flag in Services/Benchmark must both exist for this tool to work."
-        )
-    bench.write_text(text.replace(flag, flag.replace("false", "true"), 1))
-
-    if PROBE_TAG not in (dst / "main").read_text():
-        raise TagadAIError(
-            f"{dst / 'main'} has no `{PROBE_TAG}` debug line -- nothing would be "
-            "logged. Restore the probe block at the end of `main`."
-        )
+    The probe lives in src/tuning/probes.py, not in the tree: `tagadalive`
+    is the production baseline and stays byte-identical to what it ships.
+    """
+    return danger_ai(source=source)
 
 
 # ------------------------------------------------------------- one fight
@@ -615,8 +595,7 @@ def main() -> int:
             report(read_csv(args.csv), args.worst)
             return 0
 
-        build_probe_tree(args.source)
-        link_ai_tree(PROBE_AI)
+        PROBE_AI = build_probe_tree(args.source)   # materialize links it for the generator
 
         pool = LeekPool()
         ref1 = pool.resolve(args.leek) if args.leek else pool.first()
