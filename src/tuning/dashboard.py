@@ -104,9 +104,10 @@ def _num(x: float, digits: int = 2, sign: bool = False) -> str:
     return f"{x:+.{digits}f}" if sign else f"{x:.{digits}f}"
 
 
-def _pill(text: str, color: str, dot: bool = True) -> str:
+def _pill(text: str, color: str, dot: bool = True, title: str | None = None) -> str:
     mark = '<i class="dot"></i>' if dot else ""
-    return (f'<span class="pill" style="color:{color};border-color:{color}44;background:{color}18">'
+    tip = f' title="{_esc(title)}"' if title else ""
+    return (f'<span class="pill"{tip} style="color:{color};border-color:{color}44;background:{color}18">'
             f'{mark}{_esc(text)}</span>')
 
 
@@ -924,6 +925,7 @@ def _bench_matrix(benches: Sequence[dict], panel_ids: Mapping[str, str]) -> str:
   <div class="rec-head">
     <span class="rec-title">{_esc(rec['a'])} <span class="vs">vs</span> {_esc(rec['b'])}</span>
     {_pill('pre-registered', GOOD) if rec.get('preregistered') else _pill('exploratory', MUTED)}
+    {_pill('superseded', BAD, title=rec.get('superseded')) if rec.get('superseded') else ''}
     <span class="rec-id">{_esc(rec['id'])}</span>
     <span class="rec-when">{_esc(rec['date'])} &middot; commit
       <span class="mono">{_esc(rec.get('tool_commit', '?'))}</span></span></div>

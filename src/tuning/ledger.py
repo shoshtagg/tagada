@@ -430,10 +430,12 @@ class Rating:
 
 def rating_rows(benches: Sequence[Mapping[str, Any]] | None = None, held_out_only: bool = False) -> list[dict]:
     """The pre-registered benches that carry evidence, reduced to BT trials.
-    `held_out_only` drops benches on a panel the weights were fitted on."""
+    `held_out_only` drops benches on a panel the weights were fitted on; a bench
+    marked `superseded` (its reference has since been fixed and it was rerun)
+    never counts."""
     rows = []
     for b in (benches if benches is not None else load_records("bench")):
-        if not b.get("preregistered"):
+        if not b.get("preregistered") or b.get("superseded"):
             continue
         if held_out_only and not (held_out_of(b) or {}).get("held_out"):
             continue
@@ -645,7 +647,7 @@ def meets_rule(version: str, benches: Sequence[Mapping[str, Any]] | None = None,
     """Each confirmation criterion for one version, with the evidence for it."""
     records = list(benches if benches is not None else load_records("bench"))
     mine = [b for b in records if version in (b.get("a"), b.get("b"))]
-    prereg = [b for b in mine if b.get("preregistered")]
+    prereg = [b for b in mine if b.get("preregistered") and not b.get("superseded")]
     matchups = {(str(m.get("a_build")), str(m.get("b_build")))
                 for b in prereg for m in (b.get("per_matchup") or [])}
 
