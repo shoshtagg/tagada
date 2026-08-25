@@ -26,8 +26,16 @@ evidence (src/tools/aibench.py), so a bench between A and B on panel P is
 
 fitted by logistic regression with one dummy per version (the reference pinned
 at 0) and a small L2. Intervals come from a bootstrap over each bench's
-discordant pairs. Benches that were not pre-registered are stored and shown but
-never rated: their sample size was chosen after looking at the data.
+**matchups**, not its pairs: the panel sampled ten build matchups and the pairs
+inside one of them are not independent draws, so a pair-level interval is
+narrower than the evidence warrants. It is still computed, as `ci_pair`, so the
+two can be compared. Benches that were not pre-registered are stored and shown
+but never rated: their sample size was chosen after looking at the data.
+
+`CONFIRMATION_RULE` and `meets_rule()` write down what it takes to call a
+version confirmed -- enough matchups, pre-registered, a held-out panel, and a
+clustered interval that clears zero. The rule is advisory and reported; the
+status field is set by hand.
 
     python -m src.tuning.ledger versions
     python -m src.tuning.ledger register --name v003-tp120 --override ENTITY_LEEK.TP=120 \\
@@ -235,23 +243,171 @@ def load_all() -> dict[str, list[dict]]:
     return {kind: load_records(kind) for kind in KINDS}
 
 
+# --------------------------------------------------- clustered inference
+#
+# A bench's exact binomial treats every discordant pair as an independent
+# trial. They are not: the pairs come from ten build matchups, a pair inherits
+# whatever that matchup makes easy, and one matchup can carry a quarter of the
+# evidence on its own. The matchup, not the pair, is the unit that was sampled,
+# so everything below re-does the same arithmetic with the matchup as the
+# cluster: a bootstrap over matchups, a sign test over matchups, and how
+# concentrated the sweeps are in the biggest one. The binomial is kept beside
+# them -- it is not wrong, it is answering a narrower question than it looks.
+
+BOOT_MATCHUP = 5000          # cluster-bootstrap draws for a bench's sweep share
+BOOT_SEED = 20260825         # fixed, so two renders of the page agree
+
+
+def _binom_two_sided(k: int, n: int) -> float:
+    """Exact two-sided binomial test against p = 1/2, by the density method."""
+    if n <= 0:
+        return float("nan")
+    from math import comb
+    pmf = [comb(n, i) * 0.5 ** n for i in range(n + 1)]
+    tol = pmf[k] * (1 + 1e-7)
+    return min(1.0, sum(p for p in pmf if p <= tol))
+
+
+def matchup_stats(bench: Mapping[str, Any], boot: int = BOOT_MATCHUP,
+                  rng_seed: int = BOOT_SEED) -> dict | None:
+    """A bench's sweep evidence re-counted with the matchup as the unit.
+
+    Returns the pooled sweep share with a cluster-bootstrap 90% interval (draw
+    the matchups with replacement, pool, repeat), the bootstrap probability
+    that the share is at or below a half, the sign test over matchups, and the
+    concentration: how much of the leading side's evidence one matchup carries.
+    `None` when the record has no per-matchup breakdown to cluster on.
+    """
+    import numpy as np
+
+    per = [m for m in (bench.get("per_matchup") or [])
+           if int(m.get("sweep_a", 0)) + int(m.get("sweep_b", 0)) > 0]
+    if not per:
+        return None
+    a = np.array([int(m.get("sweep_a", 0)) for m in per], dtype=float)
+    b = np.array([int(m.get("sweep_b", 0)) for m in per], dtype=float)
+    tot_a, tot_b = float(a.sum()), float(b.sum())
+    n = tot_a + tot_b
+    share = tot_a / n
+
+    rng = np.random.default_rng(rng_seed)
+    idx = rng.integers(0, len(per), size=(max(1, boot), len(per)))
+    ba, bb = a[idx].sum(axis=1), b[idx].sum(axis=1)
+    keep = (ba + bb) > 0
+    shares = ba[keep] / (ba + bb)[keep]
+    lo, hi = (float(np.percentile(shares, 5)), float(np.percentile(shares, 95))) if shares.size \
+        else (share, share)
+
+    for_a = int((a > b).sum())
+    for_b = int((b > a).sum())
+    ties = len(per) - for_a - for_b
+    sign_p = _binom_two_sided(max(for_a, for_b), for_a + for_b)
+
+    # The leading side's sweeps are the evidence the verdict rests on, so the
+    # concentration is stated over those; the share of all discordant pairs is
+    # carried beside it because it is the honest denominator for "how big is
+    # this matchup".
+    lead = a if tot_a >= tot_b else b
+    top = int(np.argmax(lead))
+    return {
+        "n_matchups": len(per),
+        "n_played": len(bench.get("per_matchup") or []),
+        "sweep_a": int(tot_a), "sweep_b": int(tot_b), "discordant": int(n),
+        "share": share, "ci": (lo, hi),
+        "p_share_le_half": float((shares <= 0.5).mean()) if shares.size else float("nan"),
+        "boot": int(shares.size),
+        "sign_for": for_a, "sign_against": for_b, "sign_ties": ties, "sign_p": sign_p,
+        "concentration": float(lead[top] / (tot_a if tot_a >= tot_b else tot_b)) if max(tot_a, tot_b) else 0.0,
+        "concentration_side": "A" if tot_a >= tot_b else "B",
+        "concentration_pairs": float((a[top] + b[top]) / n),
+        "concentration_matchup": (str(per[top].get("a_build", "?")), str(per[top].get("b_build", "?"))),
+        "concentration_cell": (int(a[top]), int(b[top])),
+    }
+
+
+def bench_stats(bench: Mapping[str, Any], boot: int = BOOT_MATCHUP,
+                rng_seed: int = BOOT_SEED) -> dict:
+    """Both readings of one bench: the exact binomial, and the clustered ones."""
+    totals = bench.get("totals") or {}
+    out = {"id": bench.get("id"), "a": bench.get("a"), "b": bench.get("b"),
+           "preregistered": bool(bench.get("preregistered")),
+           "sweep_a": int(totals.get("sweep_a", 0)), "sweep_b": int(totals.get("sweep_b", 0)),
+           "pairs": int(totals.get("pairs", 0)),
+           "binomial_p": totals.get("p"), "clustered": matchup_stats(bench, boot, rng_seed)}
+    return out
+
+
+def held_out_of(bench: Mapping[str, Any]) -> dict | None:
+    """Whether a bench's panel is held out of the rosters the fits were made on.
+
+    Mirrors `src.tuning.bench._held_out`, which is what writes the field into
+    new records; recomputed here from the panel and corpus files so that a
+    record written before the field existed still gets an answer, flagged as
+    derived rather than recorded.
+    """
+    recorded = bench.get("held_out")
+    if isinstance(recorded, Mapping):
+        return {**recorded, "recorded": True}
+    panel = _read_json(str(bench.get("panel") or ""))
+    if not panel or not panel.get("matchups"):
+        return None
+    ids = {m["a_id"] for m in panel["matchups"]} | {m["b_id"] for m in panel["matchups"]}
+    seen: set[int] = set()
+    rosters: list[str] = []
+    for rec in load_records("corpus"):
+        rp = str(rec.get("roster") or "")
+        if not rp or rp in rosters:
+            continue
+        roster = _read_json(rp)
+        if roster is None:
+            continue
+        rosters.append(rp)
+        seen |= {int(b["id"]) for b in roster.get("leeks", []) if "id" in b}
+    overlap = len(ids & seen)
+    return {"builds": len(ids), "overlap": overlap, "rosters": rosters,
+            "held_out": overlap == 0, "recorded": False}
+
+
+def _read_json(path: str) -> dict | None:
+    if not path:
+        return None
+    p = Path(path)
+    if not p.is_absolute():
+        p = get_paths().root / p
+    try:
+        out = json.loads(p.read_text())
+    except (OSError, ValueError):
+        return None
+    return out if isinstance(out, dict) else None
+
+
 # ---------------------------------------------------------------- rating
 
 
 class Rating:
-    """One version's Bradley-Terry rating against the reference."""
+    """One version's Bradley-Terry rating against the reference.
+
+    `ci` is the matchup-clustered interval and is the one to quote: the pairs
+    inside a matchup are not independent draws, so `ci_pair` -- the old
+    interval, resampled pair by pair -- is narrower than the evidence warrants.
+    It is kept so the two can be compared rather than silently swapped.
+    """
 
     def __init__(self, version: str, rating: float, ci: tuple[float, float],
-                 n_discordant: int, n_benches: int):
+                 n_discordant: int, n_benches: int,
+                 ci_pair: tuple[float, float] | None = None, n_matchups: int = 0):
         self.version = version
         self.rating = rating
         self.ci = ci
+        self.ci_pair = ci_pair if ci_pair is not None else ci
         self.n_discordant = n_discordant
         self.n_benches = n_benches
+        self.n_matchups = n_matchups
 
     def as_dict(self) -> dict:
         return {"version": self.version, "rating": self.rating, "ci": list(self.ci),
-                "n_discordant": self.n_discordant, "n_benches": self.n_benches}
+                "ci_pair": list(self.ci_pair), "n_discordant": self.n_discordant,
+                "n_matchups": self.n_matchups, "n_benches": self.n_benches}
 
     def __repr__(self) -> str:   # pragma: no cover - debugging aid
         return f"Rating({self.version}, {self.rating:+.3f}, {self.ci}, n={self.n_discordant})"
@@ -267,8 +423,11 @@ def rating_rows(benches: Sequence[Mapping[str, Any]] | None = None) -> list[dict
         sa, sb = int(totals.get("sweep_a", 0)), int(totals.get("sweep_b", 0))
         if sa + sb == 0 or b.get("a") == b.get("b"):
             continue
+        clusters = [(int(m.get("sweep_a", 0)), int(m.get("sweep_b", 0)))
+                    for m in (b.get("per_matchup") or [])
+                    if int(m.get("sweep_a", 0)) + int(m.get("sweep_b", 0)) > 0]
         rows.append({"id": b["id"], "a": b["a"], "b": b["b"], "panel": b.get("panel") or "",
-                     "sweep_a": sa, "sweep_b": sb})
+                     "sweep_a": sa, "sweep_b": sb, "clusters": clusters})
     return rows
 
 
@@ -323,16 +482,53 @@ def _fit_bt(rows: Sequence[Mapping[str, Any]], versions: Sequence[str], panels: 
     return res.x[:len(versions)]
 
 
+def _boot_ci(rows: Sequence[Mapping[str, Any]], versions: Sequence[str], panels: Sequence[str],
+             l2: float, boot: int, rng_seed: int, by: str):
+    """Refit the ratings `boot` times on resampled benches; return the 5/95 band.
+
+    `by` picks the resampling unit. "matchup" draws each bench's matchups with
+    replacement and pools them, which is the unit the panel actually sampled;
+    "pair" draws the discordant pairs, which is what the binomial assumes. A
+    bench with no per-matchup breakdown falls back to pairs either way.
+    """
+    import numpy as np
+
+    rng = np.random.default_rng(rng_seed)
+    draws = []
+    for _ in range(max(0, boot)):
+        boot_rows = []
+        for r in rows:
+            clusters = r.get("clusters") or []
+            if by == "matchup" and clusters:
+                pick = rng.integers(0, len(clusters), size=len(clusters))
+                sa = int(sum(clusters[i][0] for i in pick))
+                sb = int(sum(clusters[i][1] for i in pick))
+            else:
+                n = r["sweep_a"] + r["sweep_b"]
+                sa = int(rng.binomial(n, r["sweep_a"] / n))
+                sb = n - sa
+            if sa + sb == 0:                       # every drawn matchup was all splits
+                sa, sb = r["sweep_a"], r["sweep_b"]
+            boot_rows.append({**r, "sweep_a": sa, "sweep_b": sb})
+        draws.append(_fit_bt(boot_rows, versions, panels, l2))
+    if not draws:
+        return None
+    arr = np.array(draws)
+    return np.percentile(arr, 5, axis=0), np.percentile(arr, 95, axis=0)
+
+
 def rate(benches: Sequence[Mapping[str, Any]] | None = None, panel_effect: bool = True,
          boot: int = 200, l2: float = 1e-3, rng_seed: int = 0) -> dict[str, Rating]:
     """Bradley-Terry ratings vs the reference, with a 90% bootstrap interval.
 
-    The bootstrap resamples each bench's discordant pairs with replacement --
-    that is the unit the binomial test already treats as independent -- and
-    refits, so a rating held up by twenty pairs gets an interval that says so.
-    """
-    import numpy as np
+    The headline interval bootstraps **by matchup**: a bench's ten matchups are
+    drawn with replacement and pooled before the refit, because the matchup is
+    the unit the panel screen sampled and pairs inside one are not independent.
+    The old pair-level interval is computed too and kept on `ci_pair`; it is
+    the narrower of the two and is there to show by how much.
 
+    Panel effects are unchanged: one dummy per panel but the busiest, pinned.
+    """
     rows = rating_rows(benches)
     versions = sorted(({r["a"] for r in rows} | {r["b"] for r in rows}) - {REFERENCE})
     if not rows or not versions:
@@ -340,30 +536,84 @@ def rate(benches: Sequence[Mapping[str, Any]] | None = None, panel_effect: bool 
     panels = _panel_dummies(rows) if panel_effect else []
     beta = _fit_bt(rows, versions, panels, l2)
 
-    rng = np.random.default_rng(rng_seed)
-    draws = []
-    for _ in range(max(0, boot)):
-        boot_rows = []
-        for r in rows:
-            n = r["sweep_a"] + r["sweep_b"]
-            sa = int(rng.binomial(n, r["sweep_a"] / n))
-            boot_rows.append({**r, "sweep_a": sa, "sweep_b": n - sa})
-        draws.append(_fit_bt(boot_rows, versions, panels, l2))
-    if draws:
-        arr = np.array(draws)
-        lo, hi = np.percentile(arr, 5, axis=0), np.percentile(arr, 95, axis=0)
-    else:
-        lo = hi = beta
+    clustered = _boot_ci(rows, versions, panels, l2, boot, rng_seed, "matchup")
+    paired = _boot_ci(rows, versions, panels, l2, boot, rng_seed + 1, "pair")
+    lo, hi = clustered if clustered is not None else (beta, beta)
+    plo, phi = paired if paired is not None else (beta, beta)
 
     out: dict[str, Rating] = {}
     for i, v in enumerate(versions):
         involved = [r for r in rows if v in (r["a"], r["b"])]
         out[v] = Rating(v, float(beta[i]), (float(lo[i]), float(hi[i])),
-                        sum(r["sweep_a"] + r["sweep_b"] for r in involved), len(involved))
+                        sum(r["sweep_a"] + r["sweep_b"] for r in involved), len(involved),
+                        ci_pair=(float(plo[i]), float(phi[i])),
+                        n_matchups=sum(len(r.get("clusters") or []) for r in involved))
+    ref_rows = [r for r in rows if REFERENCE in (r["a"], r["b"])]
     out[REFERENCE] = Rating(REFERENCE, 0.0, (0.0, 0.0),
-                            sum(r["sweep_a"] + r["sweep_b"] for r in rows if REFERENCE in (r["a"], r["b"])),
-                            sum(1 for r in rows if REFERENCE in (r["a"], r["b"])))
+                            sum(r["sweep_a"] + r["sweep_b"] for r in ref_rows), len(ref_rows),
+                            ci_pair=(0.0, 0.0),
+                            n_matchups=sum(len(r.get("clusters") or []) for r in ref_rows))
     return out
+
+
+# ----------------------------------------------------- confirmation rule
+#
+# What it takes to move a version from `piloted` to `confirmed`. Written down
+# as data so the dashboard states the same rule the CLI checks, and so failing
+# it is a visible fact rather than an argument. Status stays manual: the rule
+# is advisory, it never writes a version file.
+
+CONFIRMATION_RULE = {
+    "min_matchups": 20,              # distinct build matchups across the pre-registered benches
+    "preregistered": True,           # sample size fixed before the data was seen
+    "held_out": True,                # the panel's builds are not in the roster the weights were fitted on
+    "clustered_ci_clears_zero": True,  # the matchup-clustered 90% interval stays one side of 0
+}
+
+
+def meets_rule(version: str, benches: Sequence[Mapping[str, Any]] | None = None,
+               ratings: Mapping[str, Rating] | None = None) -> dict:
+    """Each confirmation criterion for one version, with the evidence for it."""
+    records = list(benches if benches is not None else load_records("bench"))
+    mine = [b for b in records if version in (b.get("a"), b.get("b"))]
+    prereg = [b for b in mine if b.get("preregistered")]
+    matchups = {(str(m.get("a_build")), str(m.get("b_build")))
+                for b in prereg for m in (b.get("per_matchup") or [])}
+
+    need = int(CONFIRMATION_RULE["min_matchups"])
+    crit: dict[str, dict] = {"min_matchups": {
+        "pass": len(matchups) >= need,
+        "evidence": f"{len(matchups)} distinct matchups over "
+                    f"{len(prereg)} pre-registered bench{'es' if len(prereg) != 1 else ''}, {need} required"}}
+
+    crit["preregistered"] = {
+        "pass": bool(prereg),
+        "evidence": (", ".join(b["id"] for b in prereg) + f" of {len(mine)} benches") if prereg
+                    else (f"none of the {len(mine)} bench{'es' if len(mine) != 1 else ''} on this "
+                          "version was pre-registered")}
+
+    held = next((h for h in (held_out_of(b) for b in prereg or mine) if h), None)
+    if held is None:
+        crit["held_out"] = {"pass": False, "evidence": "no panel file to check the builds against"}
+    else:
+        src = "recorded" if held.get("recorded") else "derived from the panel and corpus files"
+        crit["held_out"] = {
+            "pass": bool(held["held_out"]),
+            "evidence": (f"{held['overlap']} of {held['builds']} panel builds also sit in a roster the "
+                         f"weights were fitted on ({src})")}
+
+    r = (ratings or {}).get(version) if ratings is not None else rate(records).get(version)
+    if r is None:
+        crit["clustered_ci_clears_zero"] = {"pass": False, "evidence": "unrated"}
+    else:
+        lo, hi = r.ci
+        crit["clustered_ci_clears_zero"] = {
+            "pass": lo > 0 or hi < 0,
+            "evidence": f"clustered 90% interval [{lo:+.3f}, {hi:+.3f}] over {r.n_matchups} matchups"}
+
+    return {"version": version, "rule": dict(CONFIRMATION_RULE), "criteria": crit,
+            "passes": all(c["pass"] for c in crit.values()),
+            "met": sum(1 for c in crit.values() if c["pass"]), "of": len(crit)}
 
 
 # ------------------------------------------------------------------- CLI
@@ -389,14 +639,19 @@ def _fmt_overrides(overrides: Mapping[str, Any]) -> str:
 
 def cmd_versions(args) -> None:
     versions = load_versions()
-    ratings = rate(boot=0) if args.ratings else {}
+    benches = load_records("bench")
+    ratings = rate(benches, boot=args.boot)
     print(f"{'version':28s} {'status':10s} {'variant':16s} overrides")
     for name, v in sorted(versions.items(), key=lambda kv: (kv[0] != REFERENCE, kv[0])):
         line = f"{name:28s} {v.get('status', ''):10s} {v.get('variant') or '-':16s} {_fmt_overrides(v['overrides'])}"
-        if name in ratings:
+        if args.ratings and name in ratings:
             r = ratings[name]
             line += f"   rating {r.rating:+.2f}"
         print(line)
+        if name != REFERENCE:
+            _print_rule(name, meets_rule(name, benches, ratings))
+    print("\nconfirmation rule: " + ", ".join(f"{k}={v}" for k, v in CONFIRMATION_RULE.items())
+          + "\nstatus is set by hand; the rule is advisory.")
 
 
 def cmd_register(args) -> None:
@@ -435,10 +690,27 @@ def _summarise(kind: str, r: Mapping[str, Any]) -> str:
     return ""
 
 
+def _clustered_line(rec: Mapping[str, Any]) -> str:
+    """The same bench read with the matchup as the unit, in one line."""
+    s = matchup_stats(rec)
+    if s is None:
+        return "        clustered: no per-matchup breakdown recorded"
+    lo, hi = s["ci"]
+    ca, cb = s["concentration_cell"]
+    return ("        clustered: share {sh:.2f} [{lo:.2f}, {hi:.2f}] over {n} matchups, "
+            "P(share <= 0.5) = {ple:.3f}, sign test {f}/{a} p = {sp:.2f}, "
+            "largest matchup {ca}-{cb} = {conc:.0%} of {side}'s sweeps".format(
+                sh=s["share"], lo=lo, hi=hi, n=s["n_matchups"], ple=s["p_share_le_half"],
+                f=s["sign_for"], a=s["sign_against"], sp=s["sign_p"], ca=ca, cb=cb,
+                conc=s["concentration"], side=s["concentration_side"]))
+
+
 def cmd_records(args) -> None:
     for kind in ([args.kind] if args.kind else list(KINDS)):
         for r in load_records(kind):
             print(f"{kind:7s} {r['id']}  {r['date']}  {r.get('tool_commit', ''):12s} " + _summarise(kind, r))
+            if kind == "bench":
+                print(_clustered_line(r))
 
 
 def cmd_record(args) -> None:
@@ -447,18 +719,46 @@ def cmd_record(args) -> None:
     print(f"{args.kind} {rec['id']} -> {ledger_dir() / KINDS[args.kind]}")
 
 
+def _print_rule(name: str, report: Mapping[str, Any]) -> None:
+    verdict = "meets the confirmation rule" if report["passes"] else \
+        f"does not meet the confirmation rule ({report['met']}/{report['of']})"
+    print(f"  {name}: {verdict}")
+    for key, c in report["criteria"].items():
+        print(f"    [{'x' if c['pass'] else ' '}] {key:26s} {c['evidence']}")
+
+
 def cmd_rate(args) -> None:
-    ratings = rate(panel_effect=not args.no_panel_effect, boot=args.boot)
+    benches = load_records("bench")
+    ratings = rate(benches, panel_effect=not args.no_panel_effect, boot=args.boot)
     if not ratings:
         print("no pre-registered bench records yet", file=sys.stderr)
         return
+    rules = {n: meets_rule(n, benches, ratings) for n in ratings if n != REFERENCE}
     if args.json:
-        print(json.dumps({k: v.as_dict() for k, v in ratings.items()}, indent=1))
+        print(json.dumps({"ratings": {k: v.as_dict() for k, v in ratings.items()},
+                          "confirmation_rule": CONFIRMATION_RULE,
+                          "meets_rule": rules}, indent=1))
         return
-    print(f"{'version':28s} {'rating':>8s} {'90% interval':>18s} {'pairs':>6s} benches")
+    print(f"{'version':28s} {'rating':>8s} {'clustered 90%':>18s} {'by pair':>18s} "
+          f"{'pairs':>6s} {'matchups':>9s} benches")
     for name, r in sorted(ratings.items(), key=lambda kv: -kv[1].rating):
-        print(f"{name:28s} {r.rating:+8.3f} [{r.ci[0]:+7.3f}, {r.ci[1]:+6.3f}] {r.n_discordant:6d} {r.n_benches:7d}")
+        print(f"{name:28s} {r.rating:+8.3f} [{r.ci[0]:+7.3f}, {r.ci[1]:+6.3f}] "
+              f"[{r.ci_pair[0]:+7.3f}, {r.ci_pair[1]:+6.3f}] {r.n_discordant:6d} {r.n_matchups:9d} "
+              f"{r.n_benches:7d}")
     print("rating: log-odds that this version sweeps a discordant pair against the reference.")
+    print("the clustered interval bootstraps whole matchups and is the one to quote; the pair-level")
+    print("one assumes pairs inside a matchup are independent, which they are not.")
+    print("\nconfirmation rule: " + ", ".join(f"{k}={v}" for k, v in CONFIRMATION_RULE.items()))
+    for name, report in sorted(rules.items()):
+        _print_rule(name, report)
+    print("status is set by hand; the rule is advisory.")
+
+    print("\nper bench, matchup-clustered:")
+    for b in benches:
+        t = b.get("totals") or {}
+        print(f"  {b['id']}  {b.get('a')} vs {b.get('b')}: {t.get('sweep_a')}-{t.get('sweep_b')}, "
+              f"exact binomial p = {t.get('p', float('nan')):.3f}")
+        print(_clustered_line(b))
 
 
 def main() -> int:
@@ -467,6 +767,7 @@ def main() -> int:
 
     v = sub.add_parser("versions", help="list registered weight versions")
     v.add_argument("--ratings", action="store_true", help="append the BT rating (point estimate only)")
+    v.add_argument("--boot", type=int, default=200, help="bootstrap draws behind the rule's interval")
     v.set_defaults(func=cmd_versions)
 
     g = sub.add_parser("register", help="register a weight version")
