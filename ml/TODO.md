@@ -138,6 +138,74 @@ Datasets: `data/perturb_20260825.csv` (6,000 fights, 12,000 factor rows),
 `data/panel_20260825.json` (screened panel: 40 matchups x 10 seeds, top 10
 kept). Variants: `v-5d764fc03f13` (full candidate), `v-e5e13846d18a` (TP only).
 
+**Night run 2026-08-26 04:30 -> 27** (`data/logs/night_20260826/chain.sh`,
+progress in `chain.log`, one log per step). Five single-change versions
+registered from the ladder fit (`f-d308fe94`): `v005-hp2`, `v006-hpmax20`,
+`v007-cdr1` (CRITICAL_DANGER_RATIO 1.0, sign unverified), `v008-antidote12`,
+`v009-wsd115` (WSD peak x1.44 was in the fit too). Chain, in value order:
+(1) the five on the ladder panel, seeds 60001 — **not held out any more**:
+`_held_out` crashed on ladder files and, fixed, reads 47/47 panel builds in
+the ladder dice pool, so these are pilots; (2) screen a held-out panel from
+`data/roster_heldout_20260826.json` — the 118 ladder builds that sit only in
+the farmer/team panels (level >= 290, never in the solo dice, 4 in the garden
+roster), 120 pairs x 30 seeds, keep 40; (3) v001 + the five on it, seeds
+90001, pre-registered; (4) tight one-sided ladder dice (12,000, ln 1.4) +
+fit with curvature and `--by own`; (5) 12,000 more wide dice pooled with the
+6,000 into `perturb_ladder_solo_18k_20260827.csv` + fit; (6) `ledger rate`,
+dashboard. Read `chain.log` first: a step that failed says FAILED there.
+
+Two things read off the run while it played. (a) The held-out screen is thin:
+91/3600 discordant (3%, against 6% on the ladder solo pool), only 18 of 120
+pairs ever discordant, 22 of the 40 kept at 0/30 — the chain was stopped at
+07:17 and relaunched (`chain_b.sh`) on the 18 live matchups x 60 seeds
+(`data/panel_heldout18_20260826.json`, derived from `p-5a7c9f1b`), same fight
+budget, all of it on matchups that can move. (b) **Bulb turns lost to the
+leek's op budget** — the held-out benches show ~180 errors per side per 2,160
+fights where the ladder panel showed 0. Reproduced on BobbyVian#83517 (science
+760, 24 chips, 4 bulbs out): every error is `TOO_MUCH_OPERATIONS` (leekscript
+`Error` ordinal 101) inside a bulb's `BulbGreedy` turn, most at its first
+line. Cause, in the generator: `BulbAI.runIA` runs the AI function on the
+*owner's* `EntityAI` (`mAIFunction.run(mOwnerAI, ...)`) and `resetCounter()`
+resets only the BulbAI's own unused counter, so every bulb turn spends what is
+left of the leek's 22M. `ComboExplorer` reserves 400k + 200k per bulb + 200k
+if it can summon (1.2M with three out, exactly the 1.22M the marker showed
+left), but one wizard-bulb turn cost up to 712k, so the third or fourth bulb
+starts over budget. Symmetric (173 vs 195 errors), so the benches are not
+biased by it, but the reference loses bulb turns on every summon-heavy build,
+on the site too. A fix (`OPERATION_BUFFER_BULB_RESERVE` sized to what
+`BulbGreedy` actually spends, or a bulb-side early exit) touches tagadalive:
+decide, ship to the five accounts, then rerun the summon-heavy benches, as
+for `updateForSummon`.
+
+**Shipped 2026-08-26 evening** (tagadalive `f059369`, pushed to the five
+accounts): the leek reserves 1.5x what each bulb's last turn cost (never below
+200k; `ExplorerConfig.lastBulbOps`, written by `BulbGreedy.runTurn`), the
+bulb's final position search is bounded to its share of the round and keeps
+the best cell seen (`MapPosition.findBestPositionBounded`), and a bulb warms
+the teleport cache only when no sibling still has to play. Chosen over a
+flat 1.2M reserve and over bulb-side action guards: the guards held bulbs
+back 112 times per 80 fights to prevent 2 crashes, and a bulb *plans* its
+whole turn before `play()`, so any planning crash throws every chosen action
+away — which is why the bounded search gains actions rather than costing
+them. Validation (patched copy vs reference, same seeds): 1v1 summon-heavy
+errors 52 -> 2 per 80 fights, bulb actions +11%, held-out-18 bench 539–539;
+ladder panel 749/749 identical; 4v4 15–15 (6 errors both sides, other
+cause); 6v6 errors 62 -> 41, 18–17. Boss fights not testable offline (the open
+generator has no boss AI); accepted as is. Patch set kept in
+`data/logs/bulbfix/bulbfix_patch.py`; benches `b-20a2eee6` and the reduced
+set's are exploratory.
+
+- [ ] **6v6: the leek itself hits the op limit.** In 10 patched 6v6 fights,
+      19 of 23 errors are the leek's own turn (outermost frame `main:28`),
+      all `TOO_MUCH_OPERATIONS`; 4v4 shows 6 per 20 fights of the same
+      kind. Something before or outside the explorer's budget check scales
+      with 12 entities. Part of the team-format work.
+- [ ] Second held-out panel `data/panel_heldout2_20260826.json`
+      (`p-6c6f6552`): solo ranks 501–1000 (`data/ladder_solo1000_20260826.json`,
+      405 builds absent from every fitted pool, 64% strength / 27% magic),
+      120 pairs x 30 seeds, 5% discordant, top 30 kept. v005's second
+      confirmation bench runs on it against the fixed reference.
+
 ### Open
 
 - [x] **Protocol review, 2026-08-25 evening** — findings and what changed:
