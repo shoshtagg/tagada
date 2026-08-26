@@ -198,22 +198,22 @@ generator has no boss AI); accepted as is. Patch set kept in
 `data/logs/bulbfix/bulbfix_patch.py`; benches `b-20a2eee6` and the reduced
 set's are exploratory.
 
-- [ ] **6v6: the leek itself hits the op limit — inside the explorer, between
-      its checks.** Probe 2026-08-27 (4 fights, 5 leek crashes, all
-      `TOO_MUCH_OPERATIONS`): four are one combo's evaluation —
-      `ComboBuilder` → `MapPosition.findBestPosition` → `evaluatePosition` per
-      reachable cell → `Damages.computeDanger` over 6 enemies; the fifth is
-      `Benchmark.display()` after `warmupTeleportCache` drained the round to
-      its flat 150k. `shouldStop()` is checked per combo with a 400k buffer,
-      and in a 12-entity fight one combo's position search costs more than
-      that (6x the enemies in every danger lookup). Same shape as the bulb
-      defect, same fix shape, both in tagadalive so the user decides: (a)
-      the explorer remembers what the last combo cost and stops at
-      `buffer + 1.5 x lastComboOps` (or the buffer scales with the enemy
-      count); (b) the warmup keeps `150k + 1.5 x last turn's display cost`
-      (`Benchmark` already measures it as `dops`). Sizing needs per-combo
-      costs from a few instrumented 6v6 fights. 4v4 shows the same at 6 per
-      20 fights.
+- [x] **6v6: the leek itself hit the op limit — inside the explorer, between
+      its checks.** Probe 2026-08-27 (4 fights, 5 leek crashes): four were one
+      combo's evaluation — `ComboBuilder` → `MapPosition.findBestPosition` →
+      `evaluatePosition` per reachable cell → `Damages.computeDanger` over 6
+      enemies; the fifth `Benchmark.display()` after the warmup drained the
+      round to its flat 150k. Instrumented reference (6 team fights, 963 leek
+      turns): the largest unit of work between two `shouldStop()` calls has
+      median 226k, p90 935k, max 2.1M — 28% of turns hold a unit bigger than
+      the 400k buffer. **Shipped** (tagadalive `35415bd`, five accounts):
+      `shouldStop()` measures the ops between its own calls and keeps
+      `max(largest unit this turn, 1.5 x last)` on top of the buffer; the
+      warmup keeps `150k + 1.5 x last turn's display cost`. Same seeds: 6v6
+      leek errors 63 -> 0 and bulb errors 14 -> 0 per 30 fights, mirrored
+      23–21; 4v4 16–16; 1v1 ladder panel 750/750 identical (`b-d38d9e26`).
+      Patch kept in `data/logs/opsfix/opsfix_patch.py`. Second reference move
+      of the day: benches before 01:30 on 2026-08-27 played without it.
 - [ ] Second held-out panel `data/panel_heldout2_20260826.json`
       (`p-6c6f6552`): solo ranks 501–1000 (`data/ladder_solo1000_20260826.json`,
       405 builds absent from every fitted pool, 64% strength / 27% magic),
