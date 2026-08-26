@@ -377,10 +377,21 @@ def held_out_of(bench: Mapping[str, Any]) -> dict | None:
         if roster is None:
             continue
         rosters.append(rp)
-        seen |= {int(b["id"]) for b in roster.get("leeks", []) if "id" in b}
+        seen |= roster_build_ids(roster, rec.get("pool"))
     overlap = len(ids & seen)
     return {"builds": len(ids), "overlap": overlap, "rosters": rosters,
             "held_out": held_out_verdict(len(ids), overlap), "recorded": False}
+
+
+def roster_build_ids(data: Mapping[str, Any], pool: str | None = None) -> set[int]:
+    """The build ids a roster file offers, or a ladder file (`leeks` keyed by id) restricted to `pool`."""
+    if "panels" not in data:
+        return {int(b["id"]) for b in data.get("leeks", []) if "id" in b}
+    if pool == "solo":
+        return {int(p["leek"]) for p in data["panels"]["solo"]}
+    if pool in data["panels"]:
+        return {int(i) for p in data["panels"][pool] for i in p["leeks"]}
+    return {int(k) for k in data.get("leeks", {})}
 
 
 def _read_json(path: str) -> dict | None:

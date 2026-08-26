@@ -122,9 +122,10 @@ def _held_out(panel: dict) -> dict:
     rosters = []
     for rec in L.load_records("corpus"):
         rp = rec.get("roster")
-        if rp and Path(rp).is_file() and rp not in rosters:
-            rosters.append(rp)
-            seen |= {b["id"] for b in json.loads(Path(rp).read_text()).get("leeks", [])}
+        if rp and Path(rp).is_file():
+            if rp not in rosters:
+                rosters.append(rp)
+            seen |= L.roster_build_ids(json.loads(Path(rp).read_text()), rec.get("pool"))
     overlap = len(ids & seen)
     return {"builds": len(ids), "overlap": overlap, "rosters": rosters, "held_out": L.held_out_verdict(len(ids), overlap)}
 
