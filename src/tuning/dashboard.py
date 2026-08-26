@@ -157,11 +157,15 @@ def _build_name(name: str) -> str:
     return f'{_esc(head)}<span class="idsuffix">#{_esc(tail)}</span>'
 
 
-def _diff_text(overrides: Mapping[str, Any]) -> str:
-    """The diff as chips: `name  old -> new`, one glance per constant."""
-    if not overrides:
+def _diff_text(overrides: Mapping[str, Any], patches: Sequence[Mapping[str, str]] = ()) -> str:
+    """The diff as chips: `name  old -> new`, one glance per constant; a chip per patched file."""
+    if not overrides and not patches:
         return _na("no override — this is the reference")
     out = []
+    for f in sorted({p["file"] for p in patches}):
+        n = sum(1 for p in patches if p["file"] == f)
+        out.append(f'<span class="chip"><span class="cname">{_esc(f)}</span>'
+                   f'<span class="cnew">{n} patch{"es" if n > 1 else ""}</span></span>')
     for k, v in sorted(overrides.items()):
         name = k.split(".", 1)[1] if k.startswith(ROW + ".") else k
         hand = HAND_TUNED.get(name)
@@ -660,7 +664,7 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
             f'<td>{rule_cell}</td>'
             f'<td class="ids">{links}</td>'
             f'<td>{health_cell}</td>'
-            f'<td class="diff">{_diff_text(v.get("overrides") or {})}</td>'
+            f'<td class="diff">{_diff_text(v.get("overrides") or {}, v.get("patches") or [])}</td>'
             "</tr>")
     howto = _howto(
         'The <b>rating</b> is the log-odds that a version sweeps a discordant seed pair against the '
@@ -1019,7 +1023,7 @@ def _lineage(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating]) -> s
     <div class="rec-note">born from {born_html}{(' &mdash; ' + notes) if notes else ''}</div>
   </div>
   <div class="node-diff"><div class="aside-k">diff vs reference</div>
-    {_diff_text(v.get('overrides') or {})}</div>
+    {_diff_text(v.get('overrides') or {}, v.get('patches') or [])}</div>
 </div>"""]
         kids = sorted(children.get(name, []))
         if kids:

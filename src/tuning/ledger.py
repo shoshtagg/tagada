@@ -100,9 +100,15 @@ def _check_name(name: str) -> str:
 def register_version(name: str, overrides: Mapping[str, Any], parent: str = REFERENCE,
                      born_from: str = "", notes: str = "", status: str = "proposed",
                      variant: str | None = None, when: str | None = None,
-                     overwrite: bool = False) -> Path:
-    """Write `data/versions/<name>.json`. Overrides are relative to tagadalive."""
+                     overwrite: bool = False, patches: Sequence[Mapping[str, str]] = ()) -> Path:
+    """Write `data/versions/<name>.json`. Overrides are relative to tagadalive.
+
+    `patches` are exact-text replacements `{"file", "old", "new"}` applied to a copy
+    of the tree before the overrides (see `variant.materialize`): a version can carry
+    a code change — a new `if`, a branch disabled — and be benched like a weight.
+    """
     _check_name(name)
+    patches = [_check_patch(p) for p in patches]
     if name == REFERENCE:
         raise TagadAIError(f"{REFERENCE!r} is implicit (empty overrides) and cannot be registered")
     if status not in STATUSES:
@@ -110,17 +116,29 @@ def register_version(name: str, overrides: Mapping[str, Any], parent: str = REFE
     path = versions_dir() / f"{name}.json"
     if path.exists() and not overwrite:
         raise TagadAIError(f"{path} exists; pass overwrite to replace it")
-    record = {"name": name, "overrides": dict(overrides), "parent": parent, "born_from": born_from,
-              "date": when or _date.today().isoformat(), "notes": notes, "status": status,
-              "variant": variant}
+    record = {"name": name, "overrides": dict(overrides), "patches": patches, "parent": parent,
+              "born_from": born_from, "date": when or _date.today().isoformat(), "notes": notes,
+              "status": status, "variant": variant}
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(record, indent=1, sort_keys=True) + "\n")
     return path
 
 
+def _check_patch(p: Mapping[str, Any]) -> dict[str, str]:
+    for k in ("file", "old", "new"):
+        if not isinstance(p.get(k), str) or (k != "new" and not p[k]):
+            raise TagadAIError(f"a patch needs string 'file', 'old' and 'new'; got {dict(p)!r}")
+    return {"file": p["file"], "old": p["old"], "new": p["new"]}
+
+
+def version_patches(version: Mapping[str, Any]) -> list[tuple[str, str, str]]:
+    """A version's patches in the `(file, old, new)` form `variant.materialize` takes."""
+    return [(p["file"], p["old"], p["new"]) for p in version.get("patches") or []]
+
+
 def load_versions() -> dict[str, dict]:
     """Every registered version plus the implicit `reference` (empty overrides)."""
-    out: dict[str, dict] = {REFERENCE: {"name": REFERENCE, "overrides": {}, "parent": None,
+    out: dict[str, dict] = {REFERENCE: {"name": REFERENCE, "overrides": {}, "patches": [], "parent": None,
                                         "born_from": "hand-tuned tagadalive", "date": "",
                                         "notes": "the frozen reference AI every version is measured against",
                                         "status": "confirmed", "variant": None}}
@@ -161,7 +179,7 @@ def variant_of(name: str) -> str:
         raise TagadAIError(f"no registered version {name!r}")
     from src.tuning.variant import materialize   # late: pulls in the generator link helper
 
-    ai = materialize(versions[name]["overrides"])
+    ai = materialize(versions[name]["overrides"], patches=version_patches(versions[name]))
     known = versions[name].get("variant")
     got = ai.split("/", 1)[0]
     if known and known != got:
@@ -729,9 +747,28 @@ def _parse_override(text: str) -> tuple[str, Any]:
         raise TagadAIError(f"override {key!r} needs a numeric or boolean value, got {raw!r}")
 
 
-def _fmt_overrides(overrides: Mapping[str, Any]) -> str:
-    return ", ".join(f"{k}={v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else f"{k}={v}"
-                     for k, v in sorted(overrides.items())) or "(reference)"
+def _fmt_overrides(overrides: Mapping[str, Any], patches: Sequence[Mapping[str, str]] = ()) -> str:
+    parts = [f"{k}={v:g}" if isinstance(v, (int, float)) and not isinstance(v, bool) else f"{k}={v}"
+             for k, v in sorted(overrides.items())]
+    if patches:
+        files = sorted({p["file"] for p in patches})
+        parts.append(f"+{len(patches)} patch{'es' if len(patches) > 1 else ''} ({', '.join(files)})")
+    return ", ".join(parts) or "(reference)"
+
+
+def _load_patches(paths: Sequence[Path]) -> list[dict[str, str]]:
+    """Patches from JSON files: a list of `{"file", "old", "new"}`, or `{"patches": [...]}`."""
+    out: list[dict[str, str]] = []
+    for path in paths:
+        try:
+            data = json.loads(Path(path).read_text())
+        except (OSError, ValueError) as e:
+            raise TagadAIError(f"cannot read patches from {path}: {e}")
+        items = data.get("patches") if isinstance(data, Mapping) else data
+        if not isinstance(items, list):
+            raise TagadAIError(f"{path}: expected a list of patches")
+        out.extend(_check_patch(p) for p in items)
+    return out
 
 
 def cmd_versions(args) -> None:
@@ -740,7 +777,8 @@ def cmd_versions(args) -> None:
     ratings = rate(benches, boot=args.boot)
     print(f"{'version':28s} {'status':10s} {'variant':16s} overrides")
     for name, v in sorted(versions.items(), key=lambda kv: (kv[0] != REFERENCE, kv[0])):
-        line = f"{name:28s} {v.get('status', ''):10s} {v.get('variant') or '-':16s} {_fmt_overrides(v['overrides'])}"
+        line = (f"{name:28s} {v.get('status', ''):10s} {v.get('variant') or '-':16s} "
+                f"{_fmt_overrides(v['overrides'], v.get('patches') or [])}")
         if args.ratings and name in ratings:
             r = ratings[name]
             line += f"   rating {r.rating:+.2f}"
@@ -753,9 +791,12 @@ def cmd_versions(args) -> None:
 
 def cmd_register(args) -> None:
     overrides = dict(_parse_override(o) for o in args.override)
+    patches = _load_patches(args.patches)
+    if not overrides and not patches:
+        raise TagadAIError("a version needs at least one --override or --patches file")
     path = register_version(args.name, overrides, parent=args.parent, born_from=args.born_from,
                             notes=args.notes, status=args.status, variant=args.variant,
-                            when=args.date, overwrite=args.overwrite)
+                            when=args.date, overwrite=args.overwrite, patches=patches)
     print(f"-> {path}")
 
 
@@ -874,6 +915,9 @@ def main() -> int:
     g.add_argument("--name", required=True)
     g.add_argument("--override", action="append", default=[], metavar="KEY=VALUE",
                    help="e.g. ENTITY_LEEK.TP=80 (same keys as variant.materialize)")
+    g.add_argument("--patches", action="append", default=[], type=Path, metavar="FILE",
+                   help="JSON file: a list of {file, old, new} exact-text replacements applied "
+                        "to a copy of the tree before the overrides; repeatable")
     g.add_argument("--parent", default=REFERENCE)
     g.add_argument("--born-from", default="", help="ledger record id or free text")
     g.add_argument("--status", choices=STATUSES, default="proposed")
