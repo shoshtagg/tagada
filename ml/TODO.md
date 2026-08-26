@@ -256,11 +256,19 @@ set's are exploratory.
       versions and bench on the ladder panel; the panel resolves ±0.5 logit
       per 1,500 fights, so a +0.1 effect needs a bigger panel or the
       fitted-roster style of discordance screen with more seeds.
-- [ ] **Dice by format**: `perturb collect --pool solo|farmer|team` reads the
-      ladder file (done); farmer (4v4) and team (6v6) still need per-team
-      factor aggregation. TP's garden-roster effect was magic-only
-      (interaction −0.136) and vanished on the ladder: run `fit --by own` on
-      the ladder corpus before reading any TP number again.
+- [x] **Formats plumbed** (2026-08-27): `roster.load_squads` (a farmer's leeks,
+      a composition's members), `build_scenario` takes a squad a side,
+      `bench screen/run --pool farmer|team` play squad matchups (panel rows
+      carry `a_ids`/`b_ids`, health pools every entity of a side), the dice
+      probe randomises *team 1* whatever its size (`!isEnemy(0)`), the fit
+      averages a squad's log factors, and every record carries `format`; the
+      rating and the rule pool `1v1` only (`ledger.RATED_FORMAT`) until the
+      farmer/team benches exist. Smoke: 4v4 screen → run → one-sided dice
+      (8 probe rows from 2 fights, entities 0–3 of team 1 only). Still open:
+      per-format ratings, and `fit --by own` has no meaning for a squad.
+      TP's garden-roster effect was magic-only (interaction −0.136) and
+      vanished on the ladder: run `fit --by own` on the 1v1 ladder corpus
+      before reading any TP number again.
 - [ ] **Other rows and scalars**: `perturb collect --scalar NAME` rolls any
       non-final static (done; KILL_VALUE flat, CRITICAL_DANGER_RATIO +0.10
       convex). Still to roll: the bulb rows, the proximity and gravity

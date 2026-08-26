@@ -384,7 +384,7 @@ def held_out_of(bench: Mapping[str, Any]) -> dict | None:
     panel = _read_json(str(bench.get("panel") or ""))
     if not panel or not panel.get("matchups"):
         return None
-    ids = {m["a_id"] for m in panel["matchups"]} | {m["b_id"] for m in panel["matchups"]}
+    ids = {i for m in panel["matchups"] for i in (m.get("a_ids") or [m["a_id"]]) + (m.get("b_ids") or [m["b_id"]])}
     seen: set[int] = set()
     rosters: list[str] = []
     for rec in load_records("corpus"):
@@ -457,14 +457,22 @@ class Rating:
         return f"Rating({self.version}, {self.rating:+.3f}, {self.ci}, n={self.n_discordant})"
 
 
-def rating_rows(benches: Sequence[Mapping[str, Any]] | None = None, held_out_only: bool = False) -> list[dict]:
-    """The pre-registered benches that carry evidence, reduced to BT trials.
-    `held_out_only` drops benches on a panel the weights were fitted on; a bench
-    marked `superseded` (its reference has since been fixed and it was rerun)
+RATED_FORMAT = "1v1"   # a rating pools one fight format; farmer/team get their own (ml/TODO.md §2)
+
+
+def bench_format(bench: Mapping[str, Any]) -> str:
+    return str(bench.get("format") or RATED_FORMAT)
+
+
+def rating_rows(benches: Sequence[Mapping[str, Any]] | None = None, held_out_only: bool = False,
+                fmt: str = RATED_FORMAT) -> list[dict]:
+    """The pre-registered benches of one format that carry evidence, reduced to BT
+    trials. `held_out_only` drops benches on a panel the weights were fitted on; a
+    bench marked `superseded` (its reference has since been fixed and it was rerun)
     never counts."""
     rows = []
     for b in (benches if benches is not None else load_records("bench")):
-        if not b.get("preregistered") or b.get("superseded"):
+        if not b.get("preregistered") or b.get("superseded") or bench_format(b) != fmt:
             continue
         if held_out_only and not (held_out_of(b) or {}).get("held_out"):
             continue
@@ -674,7 +682,7 @@ def _search_intact(version: str, benches: Sequence[Mapping[str, Any]]) -> dict:
 def meets_rule(version: str, benches: Sequence[Mapping[str, Any]] | None = None,
                ratings: Mapping[str, Rating] | None = None) -> dict:
     """Each confirmation criterion for one version, with the evidence for it."""
-    records = list(benches if benches is not None else load_records("bench"))
+    records = [b for b in (benches if benches is not None else load_records("bench")) if bench_format(b) == RATED_FORMAT]
     mine = [b for b in records if version in (b.get("a"), b.get("b"))]
     prereg = [b for b in mine if b.get("preregistered") and not b.get("superseded")]
     matchups = {(str(m.get("a_build")), str(m.get("b_build")))

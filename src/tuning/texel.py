@@ -119,22 +119,22 @@ def _roster_jobs(roster_path: Path, fights: int, first_seed: int, turns: int, ai
     orientations, one seed per pair."""
     import random
     from src.tuning import roster as R
-    roster = R.load_pool(roster_path, pool)
-    leeks = roster["leeks"]
-    if len(leeks) < 2:
-        raise TagadAIError(f"{roster_path} holds {len(leeks)} builds; need at least 2")
+    roster = R.load_squads(roster_path, pool)
+    squads = roster["squads"]
+    if len(squads) < 2:
+        raise TagadAIError(f"{roster_path} holds {len(squads)} squads; need at least 2")
     rng = random.Random(rng_seed)
     jobs_list = []
     pairs = fights // 2
     for i in range(pairs):
-        a, b = rng.sample(leeks, 2)
+        a, b = rng.sample(squads, 2)
         seed = first_seed + i
-        spec = f"{a['name']}#{a['id']},{b['name']}#{b['id']}"
+        spec = f"{R.squad_label(a)},{R.squad_label(b)}"
         for orientation, (t1, t2) in enumerate(((a, b), (b, a))):
-            entities = [R.entity(roster, t1, 1, ai), R.entity(roster, t2, 2, ai)]
+            entities = R.matchup_entities(roster, t1, t2, ai, ai)
             jobs_list.append((spec, seed, orientation, json.dumps(build_scenario(entities, seed, turns))))
-    print(f"{len(jobs_list)} fights ({pairs} random pairs from {len(leeks)} builds x 2 orientations, "
-          f"cores {roster['cores']})", file=sys.stderr)
+    print(f"{len(jobs_list)} fights ({pairs} random pairs from {len(squads)} squads x 2 orientations, "
+          f"{R.squad_size([(a, b)])}, cores {roster['cores']})", file=sys.stderr)
     return jobs_list
 
 

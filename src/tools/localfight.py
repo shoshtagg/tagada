@@ -196,12 +196,14 @@ def build_entity(api: LeekWarsAPI, leek_id: int, team: int, ai: str) -> dict:
     }
 
 
-def build_scenario(entities: list[dict], seed: int | None, max_turns: int) -> dict:
+def build_scenario(entities: list, seed: int | None, max_turns: int) -> dict:
+    """Two entities (one a side), or two lists of entities (a squad a side)."""
+    teams = [list(entities[0]), list(entities[1])] if isinstance(entities[0], list) else [[entities[0]], [entities[1]]]
     scenario = {
         "farmers": [{"id": 1, "name": "P1", "country": "fr"},
                     {"id": 2, "name": "P2", "country": "fr"}],
         "teams": [{"id": 1, "name": "T1"}, {"id": 2, "name": "T2"}],
-        "entities": [[entities[0]], [entities[1]]],
+        "entities": teams,
         "max_turns": max_turns,
     }
     if seed is not None:

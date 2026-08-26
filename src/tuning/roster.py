@@ -18,6 +18,7 @@ import json
 import sys
 import time
 from collections import Counter
+from typing import Sequence
 from datetime import date
 from pathlib import Path
 
@@ -122,13 +123,56 @@ def load_pool(path: Path, pool: str | None = None) -> dict:
         ids = [i for p in data["panels"][pool] for i in p["leeks"]]
     seen, builds = set(), []
     for i in ids:
-        if i not in seen:
+        if i not in seen and i in leeks:   # a squad member the scrape did not snapshot is skipped
             seen.add(i)
             builds.append(leeks[i])
     rosters = sorted(Path("data").glob("roster_*.json"))
     budget = load(rosters[-1]) if rosters else {"cores": 22, "ram": 28}
     return {"date": data["date"], "cores": budget["cores"], "ram": budget["ram"], "leeks": builds,
             "source": f"{path}:{pool}"}
+
+
+def load_squads(path: Path, pool: str | None = None) -> dict:
+    """`load_pool` plus `squads`: the units that fight. One build per squad on a roster
+    file or the solo panel; a farmer's leeks or a composition's members on the
+    farmer / team panels. `leeks` stays the flat list, so everything written for
+    single builds keeps working."""
+    out = load_pool(path, pool)
+    data = load(path)
+    if "panels" not in data or pool in (None, "solo"):
+        out["squads"] = [[b] for b in out["leeks"]]
+        return out
+    leeks = {int(k): v for k, v in data["leeks"].items()}
+    out["squads"] = [m for m in ([leeks[i] for i in p["leeks"] if i in leeks] for p in data["panels"][pool]) if m]
+    return out
+
+
+def squad_label(squad: Sequence[dict]) -> str:
+    return "+".join(f"{b['name']}#{b['id']}" for b in squad)
+
+
+def squad_size(matchups) -> str:
+    """`1v1`, `4v4`, `6v6`... from the largest squad of the matchups (a farmer squad can be short)."""
+    n = max((len(s) for pair in matchups for s in pair), default=1)
+    return f"{n}v{n}"
+
+
+def matchup_entities(roster: dict, a: Sequence[dict], b: Sequence[dict], ai_a: str, ai_b: str) -> list:
+    """Scenario entities for squad `a` (team 1) against squad `b` (team 2).
+
+    Single builds keep the historical ids (a build against itself bumps the
+    second id by one, so old seeds replay unchanged); squads get `id * 10 + team`,
+    unique even when a leek sits on both sides."""
+    if len(a) == 1 and len(b) == 1:
+        ents = [entity(roster, a[0], 1, ai_a), entity(roster, b[0], 2, ai_b)]
+        if ents[0]["id"] == ents[1]["id"]:
+            ents[1]["id"] += 1
+        return ents
+    teams = [[entity(roster, x, 1, ai_a) for x in a], [entity(roster, x, 2, ai_b) for x in b]]
+    for t, ents in enumerate(teams, 1):
+        for e in ents:
+            e["id"] = e["id"] * 10 + t
+    return teams
 
 
 def entity(roster: dict, build: dict, team: int, ai: str) -> dict:

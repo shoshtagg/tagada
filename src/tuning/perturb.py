@@ -100,6 +100,8 @@ def collect(roster: Path, fights: int, first_seed: int, turns: int, jobs: int | 
     ai = probe_ai(log_range, base, one_sided, scalars)
     print(f"probe AI: {ai}", file=sys.stderr)
     jobs_list = _roster_jobs(roster, fights, first_seed, turns, ai, rng_seed, pool)
+    from src.tuning import roster as R
+    fmt = R.squad_size([tuple(R.load_squads(roster, pool)["squads"])]) if pool in ("farmer", "team") else "1v1"
     out.parent.mkdir(parents=True, exist_ok=True)
     n_rows = failed = 0
     with GeneratorPool(workers=jobs) as gen, open(out, "w", newline="") as fh:
@@ -124,7 +126,7 @@ def collect(roster: Path, fights: int, first_seed: int, turns: int, jobs: int | 
     if record:
         from src.tuning import ledger as L
 
-        rec = L.append_record("corpus", {"kind": "perturb", "format": "1v1", "base": base, "roster": str(roster),
+        rec = L.append_record("corpus", {"kind": "perturb", "format": fmt, "base": base, "roster": str(roster),
                                          "pool": pool, "one_sided": one_sided, "scalars": list(scalars),
                                          "fights": len(jobs_list) - failed, "rows": n_rows,
                                          "seeds": {"first": first_seed, "count": fights // 2}, "turns": turns,
@@ -154,27 +156,32 @@ def load_fights(path: Path):
     """One row per fight: x_k = ln f_k(team 1) - ln f_k(team 2), y = team 1's outcome."""
     import numpy as np
 
-    by_fight: dict[tuple, dict[int, dict]] = defaultdict(dict)
+    by_fight: dict[tuple, dict[int, list[dict]]] = defaultdict(lambda: defaultdict(list))
     with open(path, newline="") as fh:
         reader = csv.DictReader(fh)
         names = list(reader.fieldnames or [])[len(CSV_FIELDS) - len(FACTORS):]   # the leek row, then scalars
         for row in reader:
             key = (row["matchup"], int(row["seed"]), int(row["orientation"]))
-            by_fight[key][int(row["team"])] = row
+            by_fight[key][int(row["team"])].append(row)
+
+    def logmean(rows):
+        # A squad's factor is the mean of its leeks' log factors, so beta keeps
+        # its per-leek scale: doubling every member's coefficient reads as x2.
+        return [sum(math.log(float(r[f])) for r in rows) / len(rows) for f in names]
     X, y, ident = [], [], []
     for key in sorted(by_fight):
         teams = by_fight[key]
         if 1 not in teams:
             continue
         a, b = teams[1], teams.get(2)
-        la = [math.log(float(a[f])) for f in names]
+        la = logmean(a)
         # One-sided corpus: team 2 logged nothing and played the centre, factor 1.
-        lb = [math.log(float(b[f])) for f in names] if b is not None else [0.0] * len(names)
+        lb = logmean(b) if b else [0.0] * len(names)
         # Linear block: own minus enemy. Curvature block: own^2 minus enemy^2,
         # so a negative coefficient means the win rate peaks near the current
         # value (factor 1) and the peak sits at ln f = -beta / (2 gamma).
         X.append([u - v for u, v in zip(la, lb)] + [u * u - v * v for u, v in zip(la, lb)])
-        y.append(float(a["win"]))
+        y.append(float(a[0]["win"]))
         build_a, _, build_b = key[0].partition(",")
         if key[2] == 1:
             build_a, build_b = build_b, build_a

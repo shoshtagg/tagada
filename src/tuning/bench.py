@@ -44,17 +44,36 @@ def _label(b: dict) -> str:
     return f"{b['name']}#{b['id']}"
 
 
-def _jobs(roster: dict, matchups: list[tuple[dict, dict]], ai_a: str, ai_b: str, seeds: int,
+def _jobs(roster: dict, matchups: list[tuple[list, list]], ai_a: str, ai_b: str, seeds: int,
           first_seed: int, turns: int):
-    """(matchup index, seed, a_slot, scenario json) for both orientations of every seed."""
+    """(matchup index, seed, a_slot, scenario json, squad sizes) for both orientations
+    of every seed. A matchup is a pair of squads (single-build lists in 1v1); the
+    squads keep their order, only the AIs swap, so team 1 is always squad a."""
     out = []
-    for m, (ba, bb) in enumerate(matchups):
+    for m, (sa, sb) in enumerate(matchups):
         for a_slot, (ai1, ai2) in enumerate(((ai_a, ai_b), (ai_b, ai_a))):
             for s in range(seeds):
-                ents = [R.entity(roster, ba, 1, ai1), R.entity(roster, bb, 2, ai2)]
-                if ents[0]["id"] == ents[1]["id"]:
-                    ents[1]["id"] += 1
-                out.append((m, first_seed + s, a_slot, json.dumps(build_scenario(ents, first_seed + s, turns))))
+                ents = R.matchup_entities(roster, sa, sb, ai1, ai2)
+                out.append((m, first_seed + s, a_slot, json.dumps(build_scenario(ents, first_seed + s, turns)),
+                            (len(sa), len(sb))))
+    return out
+
+
+def _side_ids(a_slot: int, sizes: tuple[int, int]) -> tuple[list[int], list[int]]:
+    """Entity ids of side A and side B: the generator numbers team 1's entities first."""
+    n1, n2 = sizes
+    team1, team2 = list(range(n1)), list(range(n1, n1 + n2))
+    return (team1, team2) if a_slot == 0 else (team2, team1)
+
+
+def _matchups_of(panel: dict) -> list[tuple[list, list]]:
+    """The panel's matchups as squad pairs, from the builds it carries."""
+    by_id = {int(k): v for k, v in (panel.get("builds") or {}).items()}
+    out = []
+    for m in panel["matchups"]:
+        a_ids = m.get("a_ids") or [m["a_id"]]
+        b_ids = m.get("b_ids") or [m["b_id"]]
+        out.append(([by_id[i] for i in a_ids], [by_id[i] for i in b_ids]))
     return out
 
 
@@ -87,21 +106,22 @@ def _entity_stats(result: dict) -> dict:
 def _health(jobs, fights, stats) -> dict:
     """Health of each AI side over a bench: op budget use, search size, errors, draws.
 
-    Entity ids are 0 (slot 0, build a) and 1 (slot 1, build b); `a_slot` says
-    which slot AI A drove, so the numbers are pooled per AI, not per build.
+    Team 1 (squad a) holds the first entity ids, team 2 the rest; `a_slot` says
+    which team AI A drove, so the numbers are pooled per AI, not per build.
     """
     import statistics as st
     acc = {"a": {"ops": [], "combos": [], "errors": 0, "fights": 0, "draws": 0, "turns": []},
            "b": {"ops": [], "combos": [], "errors": 0, "fights": 0, "draws": 0, "turns": []}}
-    for (m, seed, a_slot, _), f, es in zip(jobs, fights, stats):
+    for (m, seed, a_slot, _, sizes), f, es in zip(jobs, fights, stats):
         if f is None or es is None:
             continue
-        for side, eid in (("a", a_slot), ("b", 1 - a_slot)):
-            e = es.get(eid, {"ops": [], "combos": [], "errors": 0, "turns": 0})
+        for side, eids in zip(("a", "b"), _side_ids(a_slot, sizes)):
             h = acc[side]
-            h["ops"] += e["ops"]
-            h["combos"] += e["combos"]
-            h["errors"] += e["errors"]
+            for eid in eids:
+                e = es.get(eid, {"ops": [], "combos": [], "errors": 0, "turns": 0})
+                h["ops"] += e["ops"]
+                h["combos"] += e["combos"]
+                h["errors"] += e["errors"]
             h["fights"] += 1
             h["draws"] += f.winner < 0
             h["turns"].append(f.turns)
@@ -117,7 +137,7 @@ def _health(jobs, fights, stats) -> dict:
 
 def _held_out(panel: dict) -> dict:
     """How many of the panel's builds also sit in a roster any recorded corpus was fitted on."""
-    ids = {m["a_id"] for m in panel["matchups"]} | {m["b_id"] for m in panel["matchups"]}
+    ids = {i for m in panel["matchups"] for i in (m.get("a_ids") or [m["a_id"]]) + (m.get("b_ids") or [m["b_id"]])}
     seen: set[int] = set()
     rosters = []
     for rec in L.load_records("corpus"):
@@ -133,7 +153,7 @@ def _held_out(panel: dict) -> dict:
 def _pairs(jobs, fights) -> dict[int, list[str]]:
     """Per matchup, the verdict of every seed pair: sweep_A, sweep_B or split."""
     by = defaultdict(dict)
-    for (m, seed, a_slot, _), f in zip(jobs, fights):
+    for (m, seed, a_slot, *_), f in zip(jobs, fights):
         if f is not None:
             by[(m, seed)][a_slot] = f
     verdicts: dict[int, list[str]] = defaultdict(list)
@@ -149,12 +169,13 @@ def _pairs(jobs, fights) -> dict[int, list[str]]:
 def screen(roster_path: Path, pairs: int, seeds: int, first_seed: int, turns: int, jobs: int | None,
            out: Path, rng_seed: int, log_range: float | None, keep: int, record: bool = True,
            notes: str = "", pool: str | None = None) -> None:
-    roster = R.load_pool(roster_path, pool)
+    roster = R.load_squads(roster_path, pool)
     rng = random.Random(rng_seed)
-    matchups = [tuple(rng.sample(roster["leeks"], 2)) for _ in range(pairs)]
+    matchups = [tuple(rng.sample(roster["squads"], 2)) for _ in range(pairs)]
+    fmt = R.squad_size(matchups)
     noisy = probe_ai(log_range)
     link_ai_tree(CURRENT_AI)
-    print(f"{pairs} matchups x {seeds} seeds x 2: current AI vs randomised copy {noisy}", file=sys.stderr)
+    print(f"{pairs} matchups x {seeds} seeds x 2 ({fmt}): current AI vs randomised copy {noisy}", file=sys.stderr)
     js = _jobs(roster, matchups, CURRENT_AI, noisy, seeds, first_seed, turns)
     fights, _stats = _play(js, jobs)
     verdicts = _pairs(js, fights)
@@ -162,7 +183,8 @@ def screen(roster_path: Path, pairs: int, seeds: int, first_seed: int, turns: in
     for m, (ba, bb) in enumerate(matchups):
         v = verdicts.get(m, [])
         disc = sum(1 for x in v if x != "split")
-        rows.append({"a": _label(ba), "b": _label(bb), "a_id": ba["id"], "b_id": bb["id"],
+        rows.append({"a": R.squad_label(ba), "b": R.squad_label(bb), "a_id": ba[0]["id"], "b_id": bb[0]["id"],
+                     "a_ids": [x["id"] for x in ba], "b_ids": [x["id"] for x in bb],
                      "pairs": len(v), "discordant": disc,
                      "sweep_current": v.count("sweep_A"), "sweep_noisy": v.count("sweep_B"),
                      "rate": disc / len(v) if v else 0.0})
@@ -180,14 +202,15 @@ def screen(roster_path: Path, pairs: int, seeds: int, first_seed: int, turns: in
     out.parent.mkdir(parents=True, exist_ok=True)
     # The panel carries its builds, so `run` never depends on the roster file
     # staying where it was (and a ladder pool has no roster file at all).
-    used = {b["id"]: b for pair in matchups for b in pair}
-    out.write_text(json.dumps({"roster": str(roster_path), "pool": pool, "cores": roster["cores"], "ram": roster["ram"],
+    used = {b["id"]: b for pair in matchups for squad in pair for b in squad}
+    out.write_text(json.dumps({"roster": str(roster_path), "pool": pool, "format": fmt,
+                               "cores": roster["cores"], "ram": roster["ram"],
                                "screen": {"seeds": seeds, "first_seed": first_seed, "noisy_ai": noisy},
                                "matchups": kept, "all": rows,
                                "builds": {str(k): v for k, v in used.items()}}, indent=1))
     print(f"-> {out}", file=sys.stderr)
     if record:
-        rec = L.append_record("panel", {"format": "1v1", "path": str(out), "roster": str(roster_path), "pool": pool,
+        rec = L.append_record("panel", {"format": fmt, "path": str(out), "roster": str(roster_path), "pool": pool,
                                         "screen": {"seeds": seeds, "first_seed": first_seed, "noisy_ai": noisy,
                                                    "screened": len(rows), "kept": len(kept),
                                                    "turns": turns, "rng_seed": rng_seed},
@@ -204,11 +227,13 @@ def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, tur
                   "leeks": [panel["builds"][k] for k in panel["builds"]]}
     else:
         roster = R.load(Path(panel["roster"]))
-    by_id = {b["id"]: b for b in roster["leeks"]}
-    matchups = [(by_id[m["a_id"]], by_id[m["b_id"]]) for m in panel["matchups"]]
+    if "builds" not in panel:
+        panel = {**panel, "builds": {str(b["id"]): b for b in roster["leeks"]}}
+    matchups = _matchups_of(panel)
+    fmt = R.squad_size(matchups)
     for ai in {ai_a, ai_b}:
         link_ai_tree(ai)
-    print(f"A = {ai_a}  B = {ai_b}  {len(matchups)} matchups x {seeds} seeds x 2", file=sys.stderr)
+    print(f"A = {ai_a}  B = {ai_b}  {len(matchups)} matchups x {seeds} seeds x 2 ({fmt})", file=sys.stderr)
     js = _jobs(roster, matchups, ai_a, ai_b, seeds, first_seed, turns)
     fights, stats = _play(js, jobs)
     verdicts = _pairs(js, fights)
@@ -222,8 +247,8 @@ def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, tur
     per_matchup = []
     for m, (ba, bb) in enumerate(matchups):
         v = verdicts.get(m, [])
-        print(f"{_label(ba) + ' vs ' + _label(bb):58s} {len(v):5d} {v.count('sweep_A'):3d} {v.count('sweep_B'):3d} {v.count('split'):5d}")
-        per_matchup.append({"a_build": _label(ba), "b_build": _label(bb), "pairs": len(v),
+        print(f"{R.squad_label(ba) + ' vs ' + R.squad_label(bb):58s} {len(v):5d} {v.count('sweep_A'):3d} {v.count('sweep_B'):3d} {v.count('split'):5d}")
+        per_matchup.append({"a_build": R.squad_label(ba), "b_build": R.squad_label(bb), "pairs": len(v),
                             "sweep_a": v.count("sweep_A"), "sweep_b": v.count("sweep_B"),
                             "split": v.count("split")})
     verdict = ("A better" if sa > sb else "B better") if p < alpha else "no difference shown"
@@ -239,7 +264,7 @@ def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, tur
         rec = L.append_record("bench", {
             "a": version_a or L.version_of_ai(ai_a) or ai_a,
             "b": version_b or L.version_of_ai(ai_b) or ai_b,
-            "format": "1v1", "ai_a": ai_a, "ai_b": ai_b, "turns": turns, "alpha": alpha,
+            "format": fmt, "ai_a": ai_a, "ai_b": ai_b, "turns": turns, "alpha": alpha,
             "panel": str(panel_path), "seeds": {"first": first_seed, "count": seeds},
             "preregistered": bool(preregistered), "per_matchup": per_matchup,
             "totals": {"pairs": n, "sweep_a": sa, "sweep_b": sb, "split": n - sa - sb, "p": p},
