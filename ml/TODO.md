@@ -198,11 +198,22 @@ generator has no boss AI); accepted as is. Patch set kept in
 `data/logs/bulbfix/bulbfix_patch.py`; benches `b-20a2eee6` and the reduced
 set's are exploratory.
 
-- [ ] **6v6: the leek itself hits the op limit.** In 10 patched 6v6 fights,
-      19 of 23 errors are the leek's own turn (outermost frame `main:28`),
-      all `TOO_MUCH_OPERATIONS`; 4v4 shows 6 per 20 fights of the same
-      kind. Something before or outside the explorer's budget check scales
-      with 12 entities. Part of the team-format work.
+- [ ] **6v6: the leek itself hits the op limit — inside the explorer, between
+      its checks.** Probe 2026-08-27 (4 fights, 5 leek crashes, all
+      `TOO_MUCH_OPERATIONS`): four are one combo's evaluation —
+      `ComboBuilder` → `MapPosition.findBestPosition` → `evaluatePosition` per
+      reachable cell → `Damages.computeDanger` over 6 enemies; the fifth is
+      `Benchmark.display()` after `warmupTeleportCache` drained the round to
+      its flat 150k. `shouldStop()` is checked per combo with a 400k buffer,
+      and in a 12-entity fight one combo's position search costs more than
+      that (6x the enemies in every danger lookup). Same shape as the bulb
+      defect, same fix shape, both in tagadalive so the user decides: (a)
+      the explorer remembers what the last combo cost and stops at
+      `buffer + 1.5 x lastComboOps` (or the buffer scales with the enemy
+      count); (b) the warmup keeps `150k + 1.5 x last turn's display cost`
+      (`Benchmark` already measures it as `dops`). Sizing needs per-combo
+      costs from a few instrumented 6v6 fights. 4v4 shows the same at 6 per
+      20 fights.
 - [ ] Second held-out panel `data/panel_heldout2_20260826.json`
       (`p-6c6f6552`): solo ranks 501–1000 (`data/ladder_solo1000_20260826.json`,
       405 builds absent from every fitted pool, 64% strength / 27% magic),
