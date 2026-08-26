@@ -92,19 +92,33 @@ replayed): `data/danger_20260824_*.csv`, `data/danger_after_*.csv`.
 
 ## 2. Tuning harness — active
 
-**Where it stands (2026-08-25, end of day).** The state fit hit its ceiling
-(it measures the value of *having* a stat, and every recorded state or move
-of a deterministic policy is a function of the situation). The way past it is
-randomisation: `src/tuning/perturb.py` plays fights in which every
-ENTITY_LEEK coefficient is multiplied by its own log-uniform factor, then
-regresses the outcome on own-minus-enemy log factors. 6,000 roster fights
-gave three robust directions — **TP up, HPTIME down, RELSHIELD down** — and
-a candidate `v001-tp80-hpt05-rel3` (TP 80, HPTIME 0.5, RELSHIELD 3) that a
-700-pair bench favoured 108–62. Read at the right unit (10 matchups, one of
-them 25–0) that is a clustered interval of [+0.08, +1.10] and 2 of the 4
-confirmation criteria: **v001 is piloted, not confirmed.** Nothing ships;
-`tagadalive` stays the reference and every version is an override set
-benched against it (ledger + dashboard, §3 of this list and carnet 6/7).
+**Where it stands (2026-08-26, 03:30).** The garden-roster dice (6,000
+fights) found three robust directions — TP up, HPTIME down, RELSHIELD down —
+and `v001-tp80-hpt05-rel3` beat the reference 108–62 on the fitted panel.
+**None of it transfers to the ladder.** On the held-out ladder panel (25
+matchups, 30 seeds, pre-registered, both sides 0 errors) v001 is 51–46,
+v002 (TP) 39–49, v003 (HPTIME) 49–46, v004 (RELSHIELD) 32–37: every
+clustered interval straddles zero at ±0.5 logit. The one-sided ladder dice
+(6,000 fights around the reference, `c-ae6b3a67` / `f-d308fe94`) say why:
+on ladder builds TP is flat (−0.015 [−0.10, +0.07] against +0.107 on the
+garden roster), HPTIME and RELSHIELD sit near their optimum (peaks at
+×0.89 and ×0.83, slopes not distinguishable from 0), and the directions
+that do show are new — HP +0.105, HPMAX +0.097, CRITICAL_DANGER_RATIO
++0.103 (convex, worth a second look), ANTIDOTE peak ×1.23. The fit is
+pool-dependent: the garden roster is not the meta. All four versions stay
+`piloted`; nothing ships.
+
+Two bugs found on the way, both fixed and both a lesson in reading health
+lines: (1) `Fight.updateForSummon` registered only self, so the first of
+two bulbs summoned in one turn crashed on its unregistered sibling
+(`null.isFriend`) and lost its turn — the reference did this ~50 times per
+1,500 fights, v001 ~100 (its weights summon pairs more), which is part of
+the 108–62; fixed in `tagadalive` 0b92736, on all five accounts. (2) The
+generator's compile cache missed an edit two includes down, so the
+reference kept playing its pre-fix class while every variant compiled the
+fixed tree at a fresh path — the tell was 0 errors on A vs ~50 on B;
+`link_ai_tree` now drops `ai/AI_<id>*` when the tree is newer (46faf04).
+Every bench before 01:00 on 2026-08-26 is marked `superseded` in the ledger.
 
 Tools: `src/tuning/` — `probes` (experiment code as patches; tagadalive is
 never edited), `variant` (constants + patches into a playable copy), `texel`
@@ -146,31 +160,36 @@ kept). Variants: `v-5d764fc03f13` (full candidate), `v-e5e13846d18a` (TP only).
       rating from pre-registered benches) and `src/tuning/dashboard.py` ->
       `data/dashboard.html`. `v001-tp80-hpt05-rel3` confirmed at +0.553
       [+0.258, +0.843]; `v002-tp80` piloted. Nothing ships.
-- [ ] **Needs fights, in order** (all tooling exists, nothing run since the
-      review): (a) `bench screen --roster data/ladder_20260825.json --pool solo
-      --pairs 60 --seeds 30 --keep 25` — a held-out panel with enough
-      matchups for the rule; (b) pre-registered benches of v001, v002, v003,
-      v004 on it (attribution + rule); (c) one-sided tight dice around v001
-      (`perturb collect --base v001-tp80-hpt05-rel3 --one-sided --log-range
-      0.336`, roster builds only) then `fit --by own`; (d) smoke-test the
-      one-sided probe copy with one fight first — patched but never played.
-- [ ] **Second round of dice** centred on the candidate, on the ladder panel:
-      the TP response is a straight slope up to x3, so the optimum is not
-      located yet; HPTIME and RELSHIELD likewise. `perturb collect` needs a
-      `--panel` option reading `ladder.json` builds (solo panel first), then
-      farmer (4v4) and team (6v6) formats with per-team factor aggregation.
-      TP's effect is concentrated in magic builds (interaction −0.136 with own
-      type): consider a per-archetype row before shipping TP 80 to the Daltons.
-- [ ] **Other rows and scalars**: same method for the bulb rows, the danger
-      weights (`W_DANGER_*`) and `KILL_VALUE`, which the leek row cannot see.
-      `probes.PERTURB_BLOCK` scales one map; scalars need a second block.
+- [x] **Held-out panel, redo benches, ladder dice** (2026-08-26): done, see
+      above. Panel `data/panel_ladder_20260825.json` (60 pairs × 30 seeds
+      screened, 25 kept; only 6% of pairs discordant overall — most top-ladder
+      matchups are decided by the build, not the weights; the kept 25
+      promised 15% and delivered 12%).
+- [ ] **Carnet lesson 8** on this session: a fit that does not transfer
+      (pool dependence), and two bugs read off the health lines (crash
+      asymmetry, stale compiled cache). Not written yet.
+- [ ] **Next candidates come from the ladder dice, not the garden fit**: HP,
+      HPMAX, CRITICAL_DANGER_RATIO (convex — check with a tighter range
+      before trusting the sign), ANTIDOTE ×1.2. Register as single-change
+      versions and bench on the ladder panel; the panel resolves ±0.5 logit
+      per 1,500 fights, so a +0.1 effect needs a bigger panel or the
+      fitted-roster style of discordance screen with more seeds.
+- [ ] **Dice by format**: `perturb collect --pool solo|farmer|team` reads the
+      ladder file (done); farmer (4v4) and team (6v6) still need per-team
+      factor aggregation. TP's garden-roster effect was magic-only
+      (interaction −0.136) and vanished on the ladder: run `fit --by own` on
+      the ladder corpus before reading any TP number again.
+- [ ] **Other rows and scalars**: `perturb collect --scalar NAME` rolls any
+      non-final static (done; KILL_VALUE flat, CRITICAL_DANGER_RATIO +0.10
+      convex). Still to roll: the bulb rows, the proximity and gravity
+      weights, `W_LOCK_*`.
 - [ ] **Screen honestly**: a top-10-of-40 screen on 10 seeds promised 31%
       discordance and delivered 19–24% on fresh seeds (winner's curse). Either
       screen on more seeds or shrink the estimate before sizing a bench.
-- [ ] **Evaluation-count gate** (§2.3): `turn_stats` records ops and
-      ComboExplorer evaluations per turn; the gate that rejects a candidate
-      that thinks less is not written. A weight change can truncate the
-      search without any score being wrong.
+- [x] **Evaluation-count gate** (2026-08-26): fifth rule criterion `search
+      intact` — combos per turn ≥ 0.9× the opponent's, ≤ 10% of turns at the
+      op ceiling, errors ≤ 1.5× the opponent's (zero is not the bar while the
+      reference has crash sources of its own).
 - [ ] **Modifier scales** (§2.4): `getChipReadyModifier` reaches x17 where
       its siblings clamp near [0.5, 1.5], all in the same `base *=` chain
       (`Scoring:307/314`). Fit an exponent per modifier rather than compress
