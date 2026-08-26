@@ -92,21 +92,24 @@ replayed): `data/danger_20260824_*.csv`, `data/danger_after_*.csv`.
 
 ## 2. Tuning harness — active
 
-**Where it stands (2026-08-26, 03:30).** The garden-roster dice (6,000
-fights) found three robust directions — TP up, HPTIME down, RELSHIELD down —
-and `v001-tp80-hpt05-rel3` beat the reference 108–62 on the fitted panel.
-**None of it transfers to the ladder.** On the held-out ladder panel (25
-matchups, 30 seeds, pre-registered, both sides 0 errors) v001 is 51–46,
-v002 (TP) 39–49, v003 (HPTIME) 49–46, v004 (RELSHIELD) 32–37: every
-clustered interval straddles zero at ±0.5 logit. The one-sided ladder dice
-(6,000 fights around the reference, `c-ae6b3a67` / `f-d308fe94`) say why:
-on ladder builds TP is flat (−0.015 [−0.10, +0.07] against +0.107 on the
-garden roster), HPTIME and RELSHIELD sit near their optimum (peaks at
-×0.89 and ×0.83, slopes not distinguishable from 0), and the directions
-that do show are new — HP +0.105, HPMAX +0.097, CRITICAL_DANGER_RATIO
-+0.103 (convex, worth a second look), ANTIDOTE peak ×1.23. The fit is
-pool-dependent: the garden roster is not the meta. All four versions stay
-`piloted`; nothing ships.
+**Where it stands (2026-08-26, 23:45).** The garden-roster fit did not
+transfer (below), the ladder dice did: **`v005-hp2` (ENTITY_LEEK.HP x2) is the
+first confirmed version** — two held-out benches (`b-8c174931` 81–43 on the
+summon/team-builds panel, `b-408799a0` 64–54 on ranks 501–1000), 42 matchups,
+clustered [+0.31, +0.84], rating +0.60, search intact. The gain is uneven
+across pools (0.65 share on the first panel, 0.54 on the second); the site is
+the next test (live A/B account, §2 open). The other single changes from the
+same fit: `v007-cdr1` 82–54 on one held-out bench but flat on the pilot and
+at its optimum in the tight dice (peak x1.04); `v006-hpmax20` leans against
+(peak x1.11, so x2 overshoots); `v009-wsd115` flat; `v008-antidote12` never
+changes a decision (0 sweeps in 1,830 pairs). Pooled 18k ladder dice
+(`f-df30777a`): CRITICAL_DANGER_RATIO +0.07, HPMAX +0.06, RELSHIELD −0.08
+(peak x0.65), HP only +0.03 — the bench says more about HP x2 than the dice
+do. Per-archetype fits show sign flips (PWR, MP, KILL_VALUE, HP by own
+damage type): those are the next candidates, as conditionals, now that a
+version can carry patches (`ledger register --patches`). The reference moved
+once tonight: the bulb budget fix (`f059369`, §2 shipped note); every bench
+before 23:00 played the old one, and the version files record the change.
 
 Two bugs found on the way, both fixed and both a lesson in reading health
 lines: (1) `Fight.updateForSummon` registered only self, so the first of
