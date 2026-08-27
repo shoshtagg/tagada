@@ -247,6 +247,31 @@ set's are exploratory.
       screened, 25 kept; only 6% of pairs discordant overall — most top-ladder
       matchups are decided by the build, not the weights; the kept 25
       promised 15% and delivered 12%).
+**Bench chain 2026-08-27 04:33–09:00** (`data/logs/night_20260827/`, 14
+pre-registered benches, ~22k fights, reference with both op-budget fixes, 0
+errors on every side including the summon-heavy panel). The six own-type
+conditionals (v010–v015) on the held-out-18 and ranks-501–1000 panels, then
+v007 and v001's second held-out read. Rating (held-out only, clustered 90%):
+**v013-hp-own +0.63 [+0.32, +0.90]** (48–23 p=0.004, 71–49 p=0.055) —
+HP x2 for strength builds only, at least as good as v005's x2 for all
+(+0.51 [+0.24, +0.75]); **v007-cdr1 +0.46 [+0.04, +0.86]** (82–54, 75–56)
+meets the rule at the edge, against a flat pilot and a tight-dice peak at
+x1.04 — treat as fragile; **v001 +0.41 [+0.15, +0.76]** after 85–58 on the
+second panel (its ladder bench counts as held out only because it was
+recorded before the ladder corpus existed; on the two truly held-out benches
+the picture is the same). Nulls: v011-mp-own (26–21, 35–37),
+v012-killvalue-own (15–9, 23–36), v015-mgc-own (15–10, 20–30). Against:
+**v014-wsd-own −0.47 [−0.87, −0.03]** (4–14 on the magic-heavier panel) —
+the tight fit's WSD +0.45 for magic builds was wrong in sign, like CDR's
+convexity: two dice readings now contradicted by benches, both from the
+`--by own` subsets (n ≈ 5,000, intervals wide). **v010-pwr-own 0–0 on 1,440
+pairs**: PWR x0.67/x1.5 never changes a decision on either pool; the PWR
+coefficient is dead weight in 1v1 and its dice slope an artefact. Statuses
+set from the rule: v001, v005, v007, v013 `confirmed`; v006, v008, v010,
+v014 `rejected`. Four confirmed versions now, all in the HP / danger family
+plus v001's bundle; none combined yet — the next candidate is the
+combination (v013 + CDR 1.0 + v001's HPTIME/RELSHIELD), benched as one.
+
 - [ ] **Carnet lesson 8** on this session: a fit that does not transfer
       (pool dependence), and two bugs read off the health lines (crash
       asymmetry, stale compiled cache). Not written yet.
