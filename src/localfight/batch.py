@@ -39,14 +39,19 @@ JAVA_SRC = Path(__file__).parent / "java" / "BatchMain.java"
 # Each worker is a single fight thread. Left to its defaults a JVM sizes its
 # GC and JIT thread pools for the whole machine, and N of them starve each
 # other; SerialGC and a 2-CPU view keep each worker to roughly two cores.
-# The heap cap matters with 8 workers: the default max is 1/4 of RAM each.
+# The heap cap matters with 8 workers: the default max is 1/4 of RAM each,
+# and SerialGC fills the heap to the cap before collecting, so every worker
+# sits at the cap whatever the fights need. 2g measured 2026-08-28: 6v6 runs
+# under a 1g cap; 96 1v1 fights at 8 workers took 125/111 s at 3g against
+# 140/128/141 s at 2g (~15% slower), and 8 x 3g = 24 GB of a 31 GB desktop
+# crowded the browser out twice. 2g is the trade.
 #
 # C1 only (TieredStopAtLevel=1) is deliberate and measured, not a guess:
 # 8 hot workers on Claudius/Claudias, 48 fights -- C1 4.1s per fight,
 # 1.87 fights/s; full tiered C2 10.1s per fight, 0.76 fights/s. The AI's
 # generated class is huge and C2 never pays for itself on it, even warm.
 DEFAULT_JVM_FLAGS = (
-    "-XX:+UseSerialGC", "-XX:ActiveProcessorCount=2", "-XX:TieredStopAtLevel=1", "-Xmx3g",
+    "-XX:+UseSerialGC", "-XX:ActiveProcessorCount=2", "-XX:TieredStopAtLevel=1", "-Xmx2g",
 )
 
 
