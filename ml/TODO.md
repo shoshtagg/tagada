@@ -272,6 +272,37 @@ v014 `rejected`. Four confirmed versions now, all in the HP / danger family
 plus v001's bundle; none combined yet — the next candidate is the
 combination (v013 + CDR 1.0 + v001's HPTIME/RELSHIELD), benched as one.
 
+**Bench chain 2026-08-28 16:04–20:11** (`data/logs/night_20260828/`, 11
+pre-registered benches, ~16k fights, 0 failures, at most 2 errors a side). Five
+stacks of the confirmed directions on both held-out panels (seeds 230001 /
+240001, disjoint from everything before), then the full stack against the best
+single. Every stack beat the reference on both panels: **v016-combo-all**
+(HP-own patch + CDR 1.0 + TP80/HPTIME0.5/RELSHIELD3) 82–25 and 119–55,
+**+0.74 [+0.50, +1.05]**, and 114–80 (p=0.018, share 0.59 [0.50, 0.67]) head
+to head against v013 — the stack beats the best single directly; v018
+(patch + v001) 64–24 / 105–54, +0.61 [+0.29, +1.00]; v020 (patch + CDR + HPTIME
+/ RELSHIELD, no TP80) 84–32 / 123–75, +0.51 [+0.22, +0.79]; v017 (patch + CDR)
+62–31 / 103–54, +0.50 [+0.28, +0.68], failing the rule only on 1 error vs 0
+(2.0x on a count of one); **v019**, the same stack as v016 with v005's
+unconditional HP x2 instead of the own-type rule, 67–15 on the strength-heavy
+panel but 83–70 (p=0.33) on the ranks-501–1000 one, +0.42 [+0.02, +0.77] —
+the conditional earns its keep in the combination too. The directions are
+additive to first order: no stack fell short of its best component. Statuses:
+v016, v018, v019, v020 `confirmed`; v017 left `proposed` on the error count.
+
+**Rating caveat found in the same read**: with panel effects on, v001 / v005 /
+v007 fell from +0.41 / +0.51 / +0.46 to +0.13 / +0.21 / +0.17 and lost the
+rule, on the same benches as before. The panel dummy is identified only by
+pooling over the versions benched on a panel, so once five strong stacks sit
+on the held-out panels it reads "candidates sweep here" as a property of the
+panel and subtracts it from every version — it assumes the versions on a
+panel average to zero effect, which is false the moment panels are used for
+the strongest candidates. Without the dummies (`ledger rate
+--no-panel-effect`) v005 +0.38 [+0.13, +0.59] and v001 +0.26 [+0.03, +0.52]
+clear zero again; v007 +0.34 [−0.03, +0.74] does not, which is the fragile
+read it always was. Decision pending: rate without panel effects by default,
+or keep the dummies but estimate them from version-vs-version benches only.
+
 - [ ] **Carnet lesson 8** on this session: a fit that does not transfer
       (pool dependence), and two bugs read off the health lines (crash
       asymmetry, stale compiled cache). Not written yet.
