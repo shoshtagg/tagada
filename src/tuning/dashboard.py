@@ -603,7 +603,10 @@ tooltip) is sweeps A&ndash;B.</p></div>
 
 
 def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
-                 benches: Sequence[dict], rules: Mapping[str, dict]) -> str:
+                 benches: Sequence[dict], rules: Mapping[str, dict],
+                 alt_ratings: Mapping[str, L.Rating] | None = None, panel_effect: bool = False) -> str:
+    alt_ratings = alt_ratings or {}
+    alt_label = "without panel dummies" if panel_effect else "with panel dummies"
     scale = max([0.6] + [abs(x) for r in ratings.values() for x in (r.ci[0], r.ci[1], r.rating)])
     scale = math.ceil(scale * 10) / 10
     by_version: dict[str, list[dict]] = defaultdict(list)
@@ -641,6 +644,11 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
                             f'<div class="sub num faintline" title="the old pair-level bootstrap, '
                             f'which treats pairs inside a matchup as independent">by pair '
                             f'[{_num(r.ci_pair[0], 2, sign=True)}, {_num(r.ci_pair[1], 2, sign=True)}]</div>')
+            alt = alt_ratings.get(name)
+            if alt is not None and not is_ref:
+                interval += (f'<div class="sub num faintline" title="the same benches under the other '
+                             f'model; a wide gap means the panel dummies are absorbing improvement">'
+                             f'{_esc(alt_label)} {_num(alt.rating, 2, sign=True)}</div>')
             rating_cell = (f'<b class="num" style="color:{MUTED if is_ref else TEXT}">'
                            f'{_num(r.rating, 3, sign=True)}</b>{interval}')
             bar = _interval_svg(r.rating, r.ci[0], r.ci[1], scale, CI_W, muted=is_ref)
@@ -2166,7 +2174,7 @@ JS = """
 """
 
 
-def build_html(panel_effect: bool = True, boot: int = 200) -> str:
+def build_html(panel_effect: bool = False, boot: int = 200) -> str:
     versions = L.load_versions()
     records = L.load_all()
     benches = sorted(records["bench"], key=lambda b: (b.get("date", ""), b["id"]))
@@ -2176,6 +2184,10 @@ def build_html(panel_effect: bool = True, boot: int = 200) -> str:
     # benches on fitted panels stay listed but carry no rating weight.
     held_out_rated = bool(L.rating_rows(benches, held_out_only=True))
     ratings = L.rate(benches, panel_effect=panel_effect, boot=boot, held_out_only=held_out_rated)
+    # The other model, point estimates only, shown under each rating so the
+    # gap between them stays visible: with panel dummies the improvement on a
+    # panel shared by several strong versions is read as the panel's.
+    alt_ratings = L.rate(benches, panel_effect=not panel_effect, boot=0, held_out_only=held_out_rated)
     rules = {name: L.meets_rule(name, benches, ratings) for name in versions if name != L.REFERENCE}
     data_dir = get_paths().data_dir
 
@@ -2205,7 +2217,7 @@ def build_html(panel_effect: bool = True, boot: int = 200) -> str:
         best_sub, evidence = "nothing rated yet", "0"
 
     views = [
-        ("leaderboard", "Leaderboard", _leaderboard(versions, ratings, benches, rules)),
+        ("leaderboard", "Leaderboard", _leaderboard(versions, ratings, benches, rules, alt_ratings, panel_effect)),
         ("coefficients", "Coefficients", _coefficients(versions, records["fit"])),
         ("benches", "Benches", _bench_matrix(benches, panel_ids)),
         ("lineage", "Lineage", _lineage(versions, ratings)),
@@ -2262,8 +2274,9 @@ def build_html(panel_effect: bool = True, boot: int = 200) -> str:
 </div>
 <nav class="tabbar" role="tablist">{tabs}</nav>
 {bodies}
-<footer>Ratings use pre-registered benches only, panel effects
-{"on" if panel_effect else "off"}, {boot} bootstrap draws resampling whole <b>matchups</b>; the
+<footer>Ratings use pre-registered benches only, panel dummies
+{"on" if panel_effect else "off (they absorb improvement once several strong versions share a panel; the other model's point estimate sits under each rating)"},
+{boot} bootstrap draws resampling whole <b>matchups</b>; the
 pair-level interval is drawn the same number of times and shown in grey beside it. A bench's own
 sweep share is bootstrapped {L.BOOT_MATCHUP:,} times over its matchups, seed {L.BOOT_SEED}, so two
 renders of this page agree.
@@ -2280,13 +2293,13 @@ and no variant is materialised to render it.</footer>
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=None, help="default data/dashboard.html")
-    ap.add_argument("--no-panel-effect", action="store_true", help="drop the panel term from the rating")
+    ap.add_argument("--panel-effect", action="store_true", help="add the panel dummies to the rating (off by default)")
     ap.add_argument("--boot", type=int, default=200, help="bootstrap draws for the rating intervals")
     ap.add_argument("--open", action="store_true", help="open the file in a browser when done")
     args = ap.parse_args()
     out = args.out or (get_paths().data_dir / "dashboard.html")
     try:
-        page = build_html(panel_effect=not args.no_panel_effect, boot=args.boot)
+        page = build_html(panel_effect=args.panel_effect, boot=args.boot)
     except TagadAIError as e:
         print(f"error: {e}", file=sys.stderr)
         return 2

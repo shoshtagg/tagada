@@ -574,7 +574,7 @@ def _boot_ci(rows: Sequence[Mapping[str, Any]], versions: Sequence[str], panels:
     return np.percentile(arr, 5, axis=0), np.percentile(arr, 95, axis=0)
 
 
-def rate(benches: Sequence[Mapping[str, Any]] | None = None, panel_effect: bool = True,
+def rate(benches: Sequence[Mapping[str, Any]] | None = None, panel_effect: bool = False,
          boot: int = 200, l2: float = 1e-3, rng_seed: int = 0, held_out_only: bool = False) -> dict[str, Rating]:
     """Bradley-Terry ratings vs the reference, with a 90% bootstrap interval.
 
@@ -584,7 +584,12 @@ def rate(benches: Sequence[Mapping[str, Any]] | None = None, panel_effect: bool 
     The old pair-level interval is computed too and kept on `ci_pair`; it is
     the narrower of the two and is there to show by how much.
 
-    Panel effects are unchanged: one dummy per panel but the busiest, pinned.
+    Panel dummies are off by default since 2026-08-28. A dummy is identified
+    only by pooling over the versions benched on that panel, so it assumes
+    they average to no effect; once the held-out panels carried five strong
+    stacks it read the improvement as a property of the panel and subtracted
+    it from every version on it (v001 / v005 / v007 lost the rule on
+    unchanged benches). `panel_effect=True` keeps the old model for comparison.
     """
     rows = rating_rows(benches, held_out_only)
     versions = sorted(({r["a"] for r in rows} | {r["b"] for r in rows}) - {REFERENCE})
@@ -876,7 +881,7 @@ def _print_rule(name: str, report: Mapping[str, Any]) -> None:
 def cmd_rate(args) -> None:
     benches = load_records("bench")
     held_out_only = bool(rating_rows(benches, held_out_only=True))
-    ratings = rate(benches, panel_effect=not args.no_panel_effect, boot=args.boot, held_out_only=held_out_only)
+    ratings = rate(benches, panel_effect=args.panel_effect, boot=args.boot, held_out_only=held_out_only)
     if held_out_only:
         print("rated on held-out benches only (benches on a fitted panel are listed, not rated)", file=sys.stderr)
     if not ratings:
@@ -953,7 +958,9 @@ def main() -> int:
     rb.set_defaults(func=cmd_record, kind="bench")
 
     ra = sub.add_parser("rate", help="Bradley-Terry ratings from the pre-registered benches")
-    ra.add_argument("--no-panel-effect", action="store_true")
+    ra.add_argument("--panel-effect", action="store_true",
+                    help="add one dummy per panel (off by default: it absorbs improvement once "
+                         "several strong versions share a panel)")
     ra.add_argument("--boot", type=int, default=200)
     ra.add_argument("--json", action="store_true")
     ra.set_defaults(func=cmd_rate)
