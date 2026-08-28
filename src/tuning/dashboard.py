@@ -184,12 +184,12 @@ def _diff_text(overrides: Mapping[str, Any], patches: Sequence[Mapping[str, str]
 
 
 def _format_chip(rec: Mapping[str, Any]) -> str:
-    """`1v1`. Nothing records the format yet, so the chip says so on hover."""
+    """`1v1`, `4v4`, `6v6`. Records older than the field say so on hover."""
     fmt, recorded = P.fight_format(rec)
     tip = P.FORMAT_LABELS.get(fmt, "")
     if not recorded:
-        tip = (f"{tip} — the format is not a ledger field; every run recorded so far is "
-               f"{P.FORMAT_DEFAULT}, and farmer (4v4) and team (6v6) fights have not been benched")
+        tip = (f"{tip} — recorded before the format was a ledger field (2026-08-27); every run "
+               f"until then was {P.FORMAT_DEFAULT}")
     return f'<span class="fmtchip" title="{_esc(tip)}">{_esc(fmt)}</span>'
 
 
@@ -337,6 +337,8 @@ def _sweep_bar(sweep_a: int, sweep_b: int, p: float, width: int = 132, height: i
 
 def _meter(fraction: float, color: str, width: int = 148, height: int = 6) -> str:
     fill = max(0.0, min(1.0, fraction)) * width
+    if fraction > 0:
+        fill = max(fill, 2.0)
     return (f'<svg class="meter" width="{width}" height="{height}" viewBox="0 0 {width} {height}">'
             f'<rect x="0" y="0" width="{width}" height="{height}" rx="3" fill="{LINE_SOFT}"/>'
             f'<rect x="0" y="0" width="{fill:.1f}" height="{height}" rx="3" fill="{color}"/></svg>')
@@ -508,7 +510,7 @@ def _heldout_chip(bench: Mapping[str, Any]) -> str:
 
 
 def _matchup_strip(per: Sequence[Mapping[str, Any]], pooled: float,
-                   width: int = 476, height: int = 94) -> str:
+                   width: int = 1000, height: int = 104) -> str:
     """One dot per matchup: its sweep share, sized by the pairs behind it.
 
     The pooled share is a weighted average, and a bench with ten matchups can
@@ -533,7 +535,10 @@ def _matchup_strip(per: Sequence[Mapping[str, Any]], pooled: float,
     def y(v: float) -> float:
         return pad_t + (1 - v) * plot_h
 
-    parts = [f'<svg class="strip" viewBox="0 0 {width} {height}" width="{width}" height="{height}" '
+    # Thirty dots with a label each under 376px was one smear; the labels go
+    # when the slot cannot hold them, the tooltip keeps the numbers.
+    labelled = plot_w / n >= 26
+    parts = [f'<svg class="strip" viewBox="0 0 {width} {height}" width="100%" '
              f'role="img" aria-label="sweep share of each matchup">']
     for v, label, strong in ((1.0, "100%", False), (0.5, "50%", True), (0.0, "0%", False)):
         parts.append(f'<line x1="{pad_l}" y1="{y(v):.1f}" x2="{width - pad_r + 6}" y2="{y(v):.1f}" '
@@ -554,8 +559,9 @@ def _matchup_strip(per: Sequence[Mapping[str, Any]], pooled: float,
                      f'fill-opacity=".5" stroke="{color}" stroke-width="1.4">'
                      f'<title>{_esc(m.get("a_build", "?"))} vs {_esc(m.get("b_build", "?"))}: '
                      f'{sa}&ndash;{sb} sweeps of {m.get("pairs", "?")} pairs ({share:.0%})</title></circle>')
-        parts.append(f'<text class="axis" x="{x(i):.1f}" y="{height - 6:.1f}" text-anchor="middle">'
-                     f'{sa}&ndash;{sb}</text>')
+        if labelled:
+            parts.append(f'<text class="axis" x="{x(i):.1f}" y="{height - 6:.1f}" text-anchor="middle">'
+                         f'{sa}&ndash;{sb}</text>')
     parts.append("</svg>")
     return "".join(parts)
 
@@ -591,8 +597,8 @@ def _clustered_block(rec: Mapping[str, Any]) -> str:
 </div>
 <div class="stripwrap"><div class="aside-k">Sweep share per matchup</div>
 {_matchup_strip(rec.get("per_matchup") or [], s["share"])}
-<p class="note">Dot area is the discordant pairs behind the matchup; the label under it is
-sweeps A&ndash;B.</p></div>
+<p class="note">Dot area is the discordant pairs behind the matchup; the label under it (or its
+tooltip) is sweeps A&ndash;B.</p></div>
 </div>"""
 
 
@@ -615,7 +621,13 @@ def _leaderboard(versions: Mapping[str, dict], ratings: Mapping[str, L.Rating],
         r = ratings.get(name)
         bs = by_version.get(name, [])
         prereg = [b for b in bs if b.get("preregistered")]
-        links = " ".join(_rid(b["id"]) for b in bs) or _na("no bench yet")
+        # Three ids are a column; forty-one were a screen and a half of hashes
+        # that stretched the reference row and left its numbers floating.
+        shown, rest = bs[:3], bs[3:]
+        links = " ".join(_rid(b["id"]) for b in shown) or _na("no bench yet")
+        if rest:
+            links += (f'<details class="idmore"><summary>+{len(rest)} more</summary>'
+                      + " ".join(_rid(b["id"]) for b in rest) + "</details>")
         is_ref = name == L.REFERENCE
         if r is not None and (not is_ref or prereg):
             if is_ref:
@@ -798,11 +810,11 @@ def _coefficients(versions: Mapping[str, dict], fits: Sequence[dict]) -> str:
             "<tr>"
             f'<td class="mono name">{_esc(name)}</td>'
             f'<td class="num ref-val">{_fmt_value(hand) if hand is not None else _na("?")}</td>'
-            + "".join(cells) +
             f'<td class="num" data-v="{sort_v}">{beta_num}</td>'
             f'<td class="tight">{beta_bar}</td>'
             f'<td class="num">{curv}</td>'
             f'<td title="{_esc(why)}">{_pill(state, STATE_COLORS[state])}</td>'
+            + "".join(cells) +
             "</tr>")
 
     known = len(names) - counts["untested"]
@@ -813,10 +825,13 @@ def _coefficients(versions: Mapping[str, dict], fits: Sequence[dict]) -> str:
         f'<th class="num nocaps vcol"><span class="vname">{_esc(v)}</span>'
         f'<span class="vstatus">{_status_pill(v, versions[v])}</span></th>' for v in ordered)
     fit_ids = " ".join(_rid(i) for i in dict.fromkeys(f["id"] for f in latest.values()))
-    proposed = [v for v in ordered if versions[v].get("status") == "proposed"]
+    # Single-change versions still waiting on a verdict; the stacked ones have
+    # their own reason to exist and are not "isolating one direction".
+    proposed = [v for v in ordered if versions[v].get("status") == "proposed"
+                and len(versions[v].get("overrides") or {}) + len(versions[v].get("patches") or []) == 1]
     proposed_note = (
         f'{", ".join(f"<b>{_esc(v)}</b>" for v in proposed)} '
-        f'{"are" if len(proposed) != 1 else "is"} proposed and never benched: '
+        f'{"are" if len(proposed) != 1 else "is"} still proposed: '
         f'single-change version{"s" if len(proposed) != 1 else ""} isolating one direction the fit '
         f'found, so a bench on {"them" if len(proposed) != 1 else "it"} attributes the effect to one '
         f'constant instead of three. ') if proposed else ""
@@ -845,10 +860,11 @@ def _coefficients(versions: Mapping[str, dict], fits: Sequence[dict]) -> str:
 {_head(howto, tiles)}
 <div class="tw"><table class="grid sortable coef">
 <thead><tr>
-  <th>coefficient</th><th class="num">reference</th>{head_versions}
+  <th>coefficient</th><th class="num">reference</th>
   <th class="num">latest fit <span class="nocaps">&beta;</span> <span class="nocaps">[90%]</span></th>
   <th class="axis-th" data-nosort>effect size{_axis_svg(bscale, width=BETA_W)}</th>
   <th class="num" data-nosort>curvature <span class="nocaps">&gamma;</span></th><th data-nosort>state</th>
+  {head_versions}
 </tr></thead>
 <tbody>{''.join(rows)}</tbody></table></div>
 <p class="note">A doubling of a constant moves the win rate by about
@@ -866,16 +882,20 @@ def _bench_matrix(benches: Sequence[dict], panel_ids: Mapping[str, str]) -> str:
     cells: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for b in benches:
         cells[(b["a"], b["b"])].append(b)
-    head = "".join(f'<th class="nocaps">{_esc(v)}</th>' for v in seen)
+    # Only versions that were ever the baseline get a column: a column of
+    # "no bench" for every candidate was 330px of nothing, nineteen times over.
+    cols_b = [v for v in seen if any((a, v) in cells for a in seen)]
+    head = "".join(f'<th class="nocaps">{_esc(v)}</th>' for v in cols_b)
     # A fixed geometry: without an explicit width the browser falls back to the
-    # automatic algorithm and spreads three cells over the whole page.
-    m_width = 220 + 330 * len(seen)
+    # automatic algorithm and spreads three cells over the whole page. The
+    # table fills its box when narrower than it and scrolls when wider.
+    m_width = 220 + 330 * len(cols_b)
     cols = ('<colgroup><col style="width:220px">'
-            + '<col style="width:330px">' * len(seen) + "</colgroup>")
+            + '<col style="min-width:330px">' * len(cols_b) + "</colgroup>")
     rows = []
     for a in seen:
         tds = []
-        for b in seen:
+        for b in cols_b:
             here = cells.get((a, b), [])
             if a == b:
                 tds.append('<td class="diag" title="a version is not benched against itself"></td>')
@@ -909,7 +929,7 @@ def _bench_matrix(benches: Sequence[dict], panel_ids: Mapping[str, str]) -> str:
                     f'<div class="sub"><span class="fmtchip sm">{_esc(fmt)}</span> {_rid(rec["id"])} '
                     f'<span class="mono idsuffix">{_esc(Path(rec.get("panel", "")).name)}</span></div>'
                     "</div>")
-            tds.append('<td class="cell">' + "".join(bits) + "</td>")
+            tds.append('<td class="cell"><div class="mcells">' + "".join(bits) + "</div></td>")
         rows.append(f'<tr><td class="name">{_esc(a)}</td>' + "".join(tds) + "</tr>")
 
     details = []
@@ -962,8 +982,8 @@ def _bench_matrix(benches: Sequence[dict], panel_ids: Mapping[str, str]) -> str:
         '<b>sweeps A&ndash;B</b> over the <b>discordant pairs</b> &mdash; the seed pairs where the two '
         'seats disagreed, which are the only pairs that carry evidence; pairs both seats split were '
         'decided by the seat, not by the weights. <b>p</b> is the exact binomial test on those sweeps, '
-        'which treats every pair as an independent trial &mdash; they are not, they come from ten build '
-        'matchups, so every bench below also carries the <b>matchup-clustered</b> reading: the same '
+        'which treats every pair as an independent trial &mdash; they are not, they come from a panel of '
+        '10 to 30 build matchups, so every bench below also carries the <b>matchup-clustered</b> reading: the same '
         'evidence counted with the matchup as the unit. <a href="#protocol">Protocol</a> spells the '
         'procedure out.')
     aside = f"""<div class="aside-k">Cell colour</div>
@@ -982,7 +1002,7 @@ def _bench_matrix(benches: Sequence[dict], panel_ids: Mapping[str, str]) -> str:
     return f"""
 {_head(howto)}
 <div class="split">
-  <div class="tw fit"><table class="grid matrix" style="width:{m_width}px">{cols}
+  <div class="tw fit"><table class="grid matrix" style="min-width:{min(m_width, 1100)}px">{cols}
   <thead><tr><th class="corner">A \\ B</th>{head}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>
   <div class="aside boxed">{aside}</div>
 </div>
@@ -1126,8 +1146,8 @@ def _panels(panels: Sequence[dict], benches: Sequence[dict], data_dir: Path) -> 
         survey_html = (f'<p class="note">Survey panels (not bench panels, never rated): {items}. The '
                        "ladder describes the meta; it has not been screened for discordance.</p>")
     howto = _howto('A panel is a set of matchups chosen because they are <b>discordant</b> &mdash; the '
-                   'two seats disagree often &mdash; so a bench on them has power. The screen picks the '
-                   'best 10 of 40 matchups, so its rate is a maximum and therefore optimistic: the '
+                   'two seats disagree often &mdash; so a bench on them has power. The screen keeps the '
+                   'most discordant fraction of the matchups it played, so its rate is a maximum and therefore optimistic: the '
                    '<b>observed</b> column is what the same matchups deliver on fresh seeds, and '
                    '<b>shrinkage</b> is the gap. Negative shrinkage is the winner&rsquo;s curse, measured. '
                    'The screening procedure is in <a href="#protocol">Protocol</a>.')
@@ -1159,7 +1179,7 @@ def _timeline(records: Mapping[str, list[dict]], panel_effect: bool) -> str:
         ratings = L.rate(known, panel_effect=panel_effect, boot=0,
                          held_out_only=bool(L.rating_rows(known, held_out_only=True)))
         best = max([r for k, r in ratings.items() if k != L.REFERENCE], key=lambda r: r.rating, default=None)
-        progress.append((d, best.rating if best else 0.0, best.version if best else "-"))
+        progress.append((d, best.rating if best else 0.0, best.version if best else ""))
 
     rows = "".join(
         f"<tr><td class='num left'>{_esc(e['date'])}</td>"
@@ -1187,10 +1207,12 @@ def _timeline(records: Mapping[str, list[dict]], panel_effect: bool) -> str:
 {_head(howto, tiles)}
 <div class="charts2">
   <div><h3 class="flush">Fights per record</h3>{_bars_svg(events)}</div>
-  <div><h3 class="flush">Best rating over time</h3>{_progress_svg(progress)}</div>
+  <div class="halfchart"><h3 class="flush">Best rating over time</h3>{_progress_svg(progress)}</div>
 </div>
 <h3>Every record, oldest first</h3>
-<div class="tw narrow"><table class="grid small sortable"><thead><tr><th>date</th><th>kind</th><th>record</th>
+<div class="tw narrow"><table class="grid small sortable">
+<colgroup><col style="width:130px"><col style="width:110px"><col style="width:160px"><col></colgroup>
+<thead><tr><th>date</th><th>kind</th><th>record</th>
 <th class="num">fights</th></tr></thead><tbody>{rows}</tbody></table></div>
 """
 
@@ -1206,10 +1228,13 @@ def _nice_top(value: float) -> float:
     return 10 * mag
 
 
-def _bars_svg(events: Sequence[Mapping[str, Any]], width: int = CHART_W, height: int = 268) -> str:
+def _bars_svg(events: Sequence[Mapping[str, Any]], width: int = 0, height: int = 316) -> str:
     if not events:
         return f'<p class="empty-chart">{_esc("nothing recorded yet")}</p>'
-    pad_l, pad_r, pad_b, pad_t = 62, 16, 52, 30
+    pad_l, pad_r, pad_b, pad_t = 62, 16, 100, 30
+    # The drawing grows with the record count instead of packing fifty bars
+    # and three labels each into 860px; below a readable slot the labels thin.
+    width = width or max(CHART_W, pad_l + pad_r + 27 * len(events))
     top = _nice_top(max(e["fights"] for e in events))
     n = len(events)
     plot_w = width - pad_l - pad_r
@@ -1232,13 +1257,29 @@ def _bars_svg(events: Sequence[Mapping[str, Any]], width: int = CHART_W, height:
         bars.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{max(h, 2):.1f}" rx="3" '
                     f'fill="{KIND_COLORS[e["kind"]]}" opacity=".85"><title>{_esc(e["id"])} &middot; '
                     f'{_esc(e["kind"])} &middot; {e["fights"]:,} fights</title></rect>')
-        bars.append(f'<text class="bar-val" x="{x + bw / 2:.1f}" y="{y - 6:.1f}" text-anchor="middle">'
-                    f'{e["fights"]:,}</text>')
-        labels.append(f'<text class="axis mono" x="{x + bw / 2:.1f}" y="{height - pad_b + 16:.1f}" '
-                      f'text-anchor="middle">{_esc(e["id"])}</text>')
-        labels.append(f'<text class="axis" x="{x + bw / 2:.1f}" y="{height - pad_b + 31:.1f}" '
-                      f'text-anchor="middle">{_esc(e["date"])}</text>')
-    return (f'<svg class="chart" viewBox="0 0 {width} {height}" width="100%" height="{height}" '
+        if slot >= 44:
+            bars.append(f'<text class="bar-val" x="{x + bw / 2:.1f}" y="{y - 6:.1f}" text-anchor="middle">'
+                        f'{e["fights"]:,}</text>')
+        cx = x + bw / 2
+        if slot >= 66:
+            labels.append(f'<text class="axis mono" x="{cx:.1f}" y="{height - pad_b + 16:.1f}" '
+                          f'text-anchor="middle">{_esc(e["id"])}</text>')
+        elif slot >= 18:
+            # Too narrow to sit flat: the id is tilted and, at the tightest
+            # pitch, cut to its hash so neighbours do not overprint.
+            short = e["id"] if slot >= 27 else e["id"].split("-")[-1][:4]
+            ty = height - pad_b + 30
+            labels.append(f'<text class="axis mono" x="{cx:.1f}" y="{ty:.1f}" '
+                          f'text-anchor="end" transform="rotate(-55 {cx:.1f} {ty:.1f})">'
+                          f'{_esc(short)}</text>')
+        if e["date"] != (events[i - 1]["date"] if i else None):
+            # One date label per run of dates, at the run's first bar.
+            # The dates sit in their own band just under the axis, the ids below.
+            labels.append(f'<line x1="{x - 2:.1f}" y1="{height - pad_b:.1f}" x2="{x - 2:.1f}" '
+                          f'y2="{height - pad_b + 18:.1f}" stroke="{LINE}"/>')
+            labels.append(f'<text class="axis" x="{x + 3:.1f}" y="{height - pad_b + 14:.1f}" '
+                          f'text-anchor="start">{_esc(e["date"])}</text>')
+    return (f'<svg class="chart" viewBox="0 0 {width} {height}" width="100%" '
             f'preserveAspectRatio="xMidYMid meet">'
             + "".join(ticks) + "".join(bars) + "".join(labels) + "</svg>")
 
@@ -1255,7 +1296,10 @@ def _progress_svg(points: Sequence[tuple[str, float, str]], width: int = CHART_W
     plot_h = height - pad_b - pad_t
 
     def x(i: int) -> float:
-        return pad_l + (i * plot_w / (n - 1) if n > 1 else plot_w / 2)
+        # Inset so the first point's labels clear the y-axis and the last clear
+        # the "reference (0)" label.
+        inset = 40
+        return pad_l + inset + (i * (plot_w - 2 * inset) / (n - 1) if n > 1 else plot_w / 2 - inset)
 
     def y(v: float) -> float:
         return pad_t + (top - v) / (2 * top) * plot_h
@@ -1269,7 +1313,7 @@ def _progress_svg(points: Sequence[tuple[str, float, str]], width: int = CHART_W
         grid.append(f'<text class="axis" x="{pad_l - 10}" y="{yy + 3.5:.1f}" text-anchor="end">'
                     f'{v:+.2f}</text>')
     grid.append(f'<text class="axis-title" x="{pad_l - 10}" y="{pad_t - 13}" text-anchor="end">rating</text>')
-    grid.append(f'<text class="axis" x="{width - pad_r}" y="{y(0.0) - 7:.1f}" text-anchor="end" '
+    grid.append(f'<text class="axis" x="{width - pad_r}" y="{y(0.0) - 8:.1f}" text-anchor="end" '
                 f'fill="{MUTED}">reference (0)</text>')
 
     marks = []
@@ -1284,11 +1328,12 @@ def _progress_svg(points: Sequence[tuple[str, float, str]], width: int = CHART_W
                      f'<title>{_esc(p[2])} {p[1]:+.3f} on {_esc(p[0])}</title></circle>')
         marks.append(f'<text class="bar-val" x="{x(i):.1f}" y="{y(p[1]) - 12:.1f}" text-anchor="middle">'
                      f'{p[1]:+.3f}</text>')
-        marks.append(f'<text class="axis" x="{x(i):.1f}" y="{y(p[1]) + 22:.1f}" text-anchor="middle">'
-                     f'{_esc(p[2])}</text>')
+        if p[2]:
+            marks.append(f'<text class="axis" x="{x(i):.1f}" y="{y(p[1]) + 22:.1f}" text-anchor="middle">'
+                         f'{_esc(p[2])}</text>')
         marks.append(f'<text class="axis" x="{x(i):.1f}" y="{height - pad_b + 18:.1f}" '
                      f'text-anchor="middle">{_esc(p[0])}</text>')
-    return (f'<svg class="chart" viewBox="0 0 {width} {height}" width="100%" height="{height}" '
+    return (f'<svg class="chart" viewBox="0 0 {width} {height}" width="100%" '
             f'preserveAspectRatio="xMidYMid meet">' + "".join(grid) + "".join(marks) + "</svg>")
 
 
@@ -1370,8 +1415,8 @@ def _flow_box(x: float, y: float, w: float, h: float, title: str, body: str, col
     parts = [f'<rect x="{x}" y="{y}" width="{w}" height="{h}" rx="8" fill="{SURFACE2}" '
              f'stroke="{color}55"/>',
              f'<text class="fb-t" x="{x + 11}" y="{y + 19}" fill="{color}">{_esc(title)}</text>']
-    for i, line in enumerate(_wrap(body)):
-        parts.append(f'<text class="fb-b" x="{x + 11}" y="{y + 38 + i * 15:.1f}">{_esc(line)}</text>')
+    for i, line in enumerate(_wrap(body, width=38)):
+        parts.append(f'<text class="fb-b" x="{x + 11}" y="{y + 40 + i * 16:.1f}">{_esc(line)}</text>')
     return "".join(parts)
 
 
@@ -1386,19 +1431,19 @@ def _flow_svg() -> str:
     """The three procedures as three lanes, left to right, in the order they run."""
     lanes = [
         ("a", "randomised-weight corpus &rarr; fit", KIND_COLORS["corpus"], [
-            ("roster", "56 real builds, level 290+, one shared op budget"),
-            ("pair", "3,000 random distinct pairs, both orientations"),
-            ("dice", "every ENTITY_LEEK weight x a log-uniform factor in [1/3, 3], both leeks, once a fight"),
-            ("6,000 fights", "1v1 solo; the seed fixes the map and the fight RNG"),
+            ("roster", "56 garden builds or the top-1000 solo ladder, one shared op budget"),
+            ("pair", "3,000–6,000 random distinct pairs, both orientations"),
+            ("dice", "every ENTITY_LEEK weight x a log-uniform factor in [1/3, 3] or [1/1.4, 1.4], once a fight"),
+            ("6,000–12,000 fights", "1v1 solo; the seed fixes the map and the fight RNG"),
             ("fit", "logit on own − enemy ln factors, build fixed effects, bootstrap by seed pair")]),
         ("b", "panel screening", KIND_COLORS["panel"], [
-            ("roster", "40 random build matchups"),
+            ("roster", "40 to 120 random build matchups from a garden or ladder roster"),
             ("opponents", "the current AI against a weight-randomised copy of itself"),
-            ("800 fights", "10 seeds a matchup, each played from both seats"),
+            ("800–7,200 fights", "10 or 30 seeds a matchup, each played from both seats"),
             ("rank", "by discordant pairs: where the weights, not the seat, decide"),
-            ("panel", "the 10 most discordant matchups are kept")]),
+            ("panel", "the 10–40 most discordant matchups are kept")]),
         ("c", "paired bench", KIND_COLORS["bench"], [
-            ("panel", "10 matchups, both builds fixed"),
+            ("panel", "10–30 matchups, both builds fixed"),
             ("seats", "each seed played twice, the two AIs swapped between the builds"),
             ("pairs", "sweep when the same AI wins both; split when the seat decided"),
             ("test", "exact two-sided binomial on sweeps A against sweeps B"),
@@ -1407,10 +1452,10 @@ def _flow_svg() -> str:
     # Five boxes across ~1570px: the lane fills the 1780px content column at the
     # size the page was laid out for, and the SVG is never scaled, so its text
     # keeps the size it was written at.
-    bw, gap, bh, x0 = 290, 26, 84, 58
+    bw, gap, bh, x0 = 290, 26, 92, 58
     parts = []
     for li, (tag, title, color, boxes) in enumerate(lanes):
-        top = 32 + li * 126
+        top = 32 + li * 134
         parts.append(f'<circle cx="24" cy="{top + 45}" r="13" fill="{color}22" stroke="{color}66"/>'
                      f'<text class="fb-tag" x="24" y="{top + 49}" fill="{color}">{_esc(tag)}</text>')
         parts.append(f'<text class="fb-lane" x="{x0}" y="{top}">{title}</text>')
@@ -1419,7 +1464,7 @@ def _flow_svg() -> str:
             parts.append(_flow_box(x, top + 8, bw, bh, btitle, body, color))
             if bi < len(boxes) - 1:
                 parts.append(_flow_arrow(x + bw, top + 8 + bh / 2, color, gap))
-    return (f'<svg class="flow" viewBox="0 0 1626 412" width="1626" height="412" role="img" '
+    return (f'<svg class="flow" viewBox="0 0 1626 436" width="1626" height="436" role="img" '
             f'aria-label="the three tuning procedures, in the order they run">'
             + "".join(parts) + "</svg>")
 
@@ -1454,13 +1499,14 @@ def _protocol(records: Mapping[str, list[dict]]) -> str:
          "<b>Which matchups are worth benching?</b> On a random matchup the seat &mdash; who moves "
          "first, where the map put them &mdash; decides almost every seed pair, and a bench on those "
          "matchups measures the seat rather than the weights. The screen plays the current AI against "
-         "a weight-randomised copy of itself on 40 random roster matchups, 10 seeds each, both seats, "
-         "and keeps the 10 matchups with the most <b>discordant</b> pairs. The kept ten are the "
-         "maximum of forty, so their discordance is optimistic by construction: the Panels tab shows "
-         "what the same matchups deliver on fresh seeds.",
+         "a weight-randomised copy of itself on 40 to 120 random roster matchups, 10 or 30 seeds each, "
+         "both seats, and keeps the matchups with the most <b>discordant</b> pairs (10 of 40 for the "
+         "garden panel, 30 of 120 for the ranks-501&ndash;1000 one). The kept set is the maximum of the "
+         "pool, so its discordance is optimistic by construction: the Panels tab shows what the same "
+         "matchups deliver on fresh seeds.",
          [("opponent", "a weight-randomised copy, not a rival version: it measures sensitivity"),
           ("seeds", "screening seeds are disjoint from the seeds any bench then uses"),
-          ("output", "a panel file of 10 matchups, reused by every bench so they are comparable"),
+          ("output", "a panel file of 10 to 30 matchups, reused by every bench so they are comparable"),
           ("records", " ".join(_rid(r["id"]) for r in panels) or _na("none"))]),
         (KIND_COLORS["bench"], "c &middot; paired bench", "bench",
          "<b>Is version A better than version B?</b> Every matchup of the panel is played on N seeds, "
@@ -1472,24 +1518,26 @@ def _protocol(records: Mapping[str, list[dict]]) -> str:
          [("pre-registration", "a pilot fixes the sample size; the confirmatory run uses fresh seeds"),
           ("what is rated", f"{len(prereg)} of {len(benches)} benches are pre-registered; "
                             "only those feed a rating"),
-          ("clustering", "the ten matchups, not the pairs, are the sampled unit: the interval "
+          ("clustering", "the matchups, not the pairs, are the sampled unit: the interval "
                          "bootstraps whole matchups and the sign test counts them"),
           ("output", "sweeps A&ndash;B, a p-value, and a Bradley-Terry rating vs the reference"),
           ("records", " ".join(_rid(r["id"]) for r in benches) or _na("none"))]),
     ]
     cards += [
         (KIND_COLORS["corpus"], "d &middot; one-sided dice, centred on a version", "corpus",
-         "<b>Is the neighbourhood of a candidate still uphill?</b> The corpus above rolls both leeks "
-         "around the reference, which measures the slope where the reference stands and says nothing "
-         "about where a candidate stands. A <b>one-sided</b> run randomises team 1 only and leaves "
-         "team 2 playing the centre exactly, so every fight is a candidate-neighbour against the "
-         "candidate itself and the regression reads the slope at the new point.",
+         "<b>Is the neighbourhood of a point still uphill?</b> The garden corpus rolls both leeks, "
+         "which measures the slope at the reference against a moving opponent. A <b>one-sided</b> run "
+         "randomises team 1 only and leaves team 2 playing the centre exactly, so every fight is a "
+         "neighbour against the centre itself and the regression reads the slope at that point. Run "
+         "three times around the reference on the ladder solo pool (wide, tight, and a second wide "
+         "draw); no corpus is centred on a candidate version yet.",
          [("command", '<span class="mono">perturb collect --base v001-tp80-hpt05-rel3 --one-sided '
                       '--log-range 0.336</span>'),
           ("dice", "log-uniform &times;[1/1.4, 1.4] &mdash; a narrow roll, because the question is "
                    "local: is there a step left to take from here"),
           ("reads as", "the same fit, but its &beta; is the slope at the candidate, not at the reference"),
-          ("status", _na("not run yet: no corpus is centred on a version"))]),
+          ("status", "three corpora around the reference (c-ae6b3a67, c-bae9a121, c-32c0ed19); "
+                     "none centred on a version yet")]),
         (KIND_COLORS["fit"], "e &middot; per-archetype fits", "fit",
          "<b>Does one weight set fit every build?</b> A single &beta; per constant is an average over "
          "the roster, and the roster is half strength builds and half magic builds. Fitting the same "
@@ -1501,21 +1549,25 @@ def _protocol(records: Mapping[str, list[dict]]) -> str:
           ("split", "strength / magic &ge; 300, the same split the ladder survey reports"),
           ("watch for", "a coefficient whose two intervals do not overlap: that is a specialist, not a "
                         "weight"),
-          ("status", _na("no fit record carries a per-archetype breakdown yet"))]),
+          ("status", "two fits carry it (f-2f53d399, f-df30777a); the six own-type versions v010&ndash;v015 "
+                     "were read off the first, and the benches contradicted two of its signs (WSD, CDR "
+                     "convexity): a 5k-fight subset is a hypothesis, not a result")]),
         (KIND_COLORS["panel"], "f &middot; screening from a ladder pool", "panel",
          "<b>Where does the panel come from, and is it independent of the fit?</b> The screen can draw "
          "its matchups from a ladder survey rather than from the roster the corpus was collected on, "
          "which is what makes a panel <b>held out</b>: the builds the weights were fitted against and "
-         "the builds they are judged on are then different sets. The panel in use today is <b>not held "
-         f"out</b> &mdash; {held_words} &mdash; so its bench measures the same population the weights "
-         "were tuned to.",
+         "the builds they are judged on are then different sets. Two held-out panels exist: 18 matchups "
+         "from farmer/team-only builds and 30 from solo ranks 501&ndash;1000, and only benches on them "
+         f"are rated. The first panel of all was not &mdash; {held_words}.",
          [("command", '<span class="mono">bench screen --roster data/ladder_20260825.json --pool solo</span>'),
           ("pools", "<span class=\"mono\">solo</span> top ladder leeks, "
                     "<span class=\"mono\">farmer</span> squads, <span class=\"mono\">team</span> "
-                    "compositions &mdash; the last two are not benchable yet"),
+                    "compositions &mdash; squads screen and bench since 2026-08-27, but no squad bench is "
+                    "recorded and only 1v1 is rated"),
           ("held out", "recorded on each new bench as builds, overlap, rosters; older records have it "
                        "recomputed from the panel and corpus files"),
-          ("status", _na("the current panel came from the fitted roster: not held out"))]),
+          ("status", "held out: p-5a7c9f1b (trimmed to 18) and p-6c6f6552; the ladder panel p-d3d261bb "
+                     "is held out only for versions born before the ladder dice")]),
     ]
     card_html = "".join(
         f'<div class="rec proto-card" style="border-left-color:{color}">'
@@ -1528,9 +1580,10 @@ def _protocol(records: Mapping[str, list[dict]]) -> str:
 
     fixed = f"""<div class="rec"><div class="rec-head"><span class="rec-title">Fixed for every run</span></div>
 <div class="factlist proto">
-  <div><span class="k">format</span><span>{_format_chip({})} <b>solo, one leek a side</b>, at most 64
-    turns, the seed fixing the map and the fight RNG. Farmer (4v4) and team (6v6) fights are
-    <b>not benched yet</b>: nothing on this page is evidence about them.</span></div>
+  <div><span class="k">format</span><span>{_format_chip({"format": "1v1"})} <b>solo, one leek a side</b>, at most 64
+    turns, the seed fixing the map and the fight RNG. Farmer (4v4) and team (6v6) fights run through
+    the same screen and bench since 2026-08-27, but none is recorded in the ledger and the rating counts
+    1v1 only: nothing on this page is evidence about squads.</span></div>
   <div><span class="k">reference</span><span>the frozen tree <span class="mono">tagadalive/main</span>.
     A version is a diff materialised into a throwaway copy under
     <span class="mono">.cache/variants/</span>; the tree itself is never edited, so
@@ -1540,8 +1593,8 @@ def _protocol(records: Mapping[str, list[dict]]) -> str:
     change in play and not as a different budget.</span></div>
   <div><span class="k">engine</span><span>the offline LeekWars generator, run from a pool of
     persistent JVMs. No fight is played on the site, and the dashboard itself plays none at all.</span></div>
-  <div><span class="k">not recorded</span><span>the fight format, the turn cap and the RNG seed of the
-    corpus are not ledger fields; the format above is what every recorded run used, and anything else
+  <div><span class="k">not recorded</span><span>the turn cap and the RNG seed of the corpus are not
+    ledger fields, and the format was not one before 2026-08-27 (every run until then was 1v1); anything
     missing is shown as <span class="na">not recorded</span> rather than guessed.</span></div>
 </div></div>"""
 
@@ -1554,9 +1607,9 @@ leaderboard, but the status field is set by hand. It exists so that &ldquo;the i
 zero&rdquo; stops being the whole argument.</p>
 <div class="factlist proto">
   <div><span class="k">matchups</span><span>at least <b>{rule['min_matchups']}</b> distinct build
-    matchups across the pre-registered benches. Ten matchups is what the current panel holds, and one
-    of them can carry a quarter of the sweeps; twenty is the point at which the cluster bootstrap has
-    something to resample.</span></div>
+    matchups across the pre-registered benches. The first panel held ten, and one of them could carry
+    a quarter of the sweeps; twenty is the point at which the cluster bootstrap has something to
+    resample, which is why every version is benched on both held-out panels (18 + 30).</span></div>
   <div><span class="k">pre-registered</span><span>the sample size was fixed from a pilot, on seeds
     disjoint from the confirmatory run, before any of its data was seen.</span></div>
   <div><span class="k">held out</span><span>the panel's builds are <b>not</b> in the roster the weights
@@ -1593,8 +1646,9 @@ zero&rdquo; stops being the whole argument.</p>
     howto = _howto(
         'Three procedures produce every number here, and they run in this order: a <b>corpus</b> of '
         'randomised-weight fights feeding a regression, a <b>screen</b> that finds the matchups worth '
-        'benching, and a <b>paired bench</b> that compares two versions on them. Three more '
-        '(<b>d</b>&ndash;<b>f</b>) exist in the tools and have not been run yet. Every record elsewhere '
+        'benching, and a <b>paired bench</b> that compares two versions on them. Three refinements '
+        '(<b>d</b>&ndash;<b>f</b>: one-sided dice, per-archetype fits, held-out screening) have run since '
+        '2026-08-26 and are what the rated benches use. Every record elsewhere '
         'on the page carries the one-line version of this, and its build list folded into a '
         '<span class="mono">details</span>.')
     aside = ('<div class="aside-k">Procedure</div>'
@@ -1604,7 +1658,7 @@ zero&rdquo; stops being the whole argument.</p>
                         ("e — per-archetype fit", KIND_COLORS["fit"])]))
     return f"""{_head(howto, aside)}
 <div class="flowwrap">{_flow_svg()}</div>
-<h3>The three procedures <span class="h3-sub">plus three the tools support and nothing has run yet</span></h3>
+<h3>The three procedures <span class="h3-sub">plus the three refinements the held-out programme runs on</span></h3>
 <div class="cards3">{card_html}</div>
 <h3>What every number shares</h3>
 <div class="cards2">{rule_html}{fixed}{gloss_html}</div>
@@ -1695,9 +1749,9 @@ a:hover {{ text-decoration: underline; }}
 /* --- how to read, legend ---------------------------------------------- */
 /* Every tab opens with the same band: the note on the left at reading width,
    its furniture (legend, tiles) on the right instead of stacked underneath. */
-.viewhead {{ display: grid; grid-template-columns: minmax(0, 700px) minmax(0, 1fr);
+.viewhead {{ display: grid; grid-template-columns: minmax(0, 860px) minmax(0, 1fr);
              gap: 20px 28px; align-items: center; margin-bottom: 18px; }}
-.viewhead.solo {{ grid-template-columns: minmax(0, 700px); }}
+.viewhead.solo {{ grid-template-columns: minmax(0, 960px); }}
 .viewhead .howto {{ margin-bottom: 0; height: 100%; }}
 .viewhead .aside > :last-child {{ margin-bottom: 0; }}
 .aside-k {{ font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .09em;
@@ -1712,9 +1766,9 @@ a:hover {{ text-decoration: underline; }}
                 letter-spacing: .07em; width: 100px; flex: none; }}
 .factlist b {{ font-size: 15px; }}
 /* A wide block next to a narrow one: the bench matrix and what explains it. */
-.split {{ display: grid; grid-template-columns: max-content minmax(260px, 1fr); gap: 20px;
+.split {{ display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); gap: 20px;
           align-items: start; }}
-.charts2 {{ display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px 24px;
+.charts2 {{ display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px 24px;
             align-items: start; }}
 .cards2 {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 620px), 1fr));
            gap: 12px; align-items: start; }}
@@ -1888,7 +1942,10 @@ table.matrix td.diag {{ background: repeating-linear-gradient(45deg, transparent
         #1c2434 5px, #1c2434 6px); }}
 table.matrix td.empty {{ text-align: center; }}
 table.matrix th.corner {{ color: var(--faint); }}
-.mcell + .mcell {{ margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--line-soft); }}
+.mcells {{ display: flex; flex-wrap: wrap; gap: 10px 22px; }}
+.mcell {{ flex: 0 0 300px; }}
+table.matrix .sub {{ white-space: normal; }}
+.tw.fit {{ display: block; width: 100%; }}
 .mline {{ display: flex; align-items: center; gap: 8px; margin-bottom: 5px; }}
 .mline b {{ font-size: 15px; }}
 
@@ -1935,8 +1992,8 @@ details[open] summary {{ margin-bottom: 8px; }}
 svg.flow {{ display: block; max-width: 100%; height: auto; background: var(--surface);
             border: 1px solid var(--line-soft); border-radius: 10px; padding: 4px 0; }}
 svg.flow text {{ font-family: var(--sans); }}
-text.fb-t {{ font-size: 12.5px; font-weight: 600; letter-spacing: .01em; }}
-text.fb-b {{ font-size: 11.5px; fill: {TEXT2}; }}
+text.fb-t {{ font-size: 14px; font-weight: 600; letter-spacing: .01em; }}
+text.fb-b {{ font-size: 13px; fill: {TEXT2}; }}
 text.fb-lane {{ font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .09em;
                 fill: {MUTED}; }}
 text.fb-tag {{ font-size: 13px; font-weight: 700; text-anchor: middle; }}
@@ -1950,8 +2007,29 @@ text.fb-tag {{ font-size: 13px; font-weight: 700; text-anchor: middle; }}
 .gloss > div {{ padding: 5px 0; border-bottom: 1px solid var(--line-soft); }}
 .gloss b {{ color: var(--text); margin-right: 8px; }}
 
+/* --- 2026-08-28 readability pass ---------------------------------------- */
+/* The coefficient matrix scrolls sideways; its row label travels with it. */
+table.coef td:first-child, table.coef thead th:first-child {{ position: sticky; left: 0; z-index: 2;
+        background: var(--surface); box-shadow: 1px 0 0 var(--line-soft); }}
+table.coef thead th:first-child {{ background: var(--surface2); }}
+.tw {{ background-image: linear-gradient(to left, rgba(0,0,0,.35), transparent 28px);
+       background-repeat: no-repeat; background-position: right; background-attachment: scroll; }}
+.tw.narrow, .tw.fit {{ background-image: none; }}
+.idmore {{ margin-top: 3px; }}
+.idmore summary {{ cursor: pointer; color: var(--muted); font-size: 12px; list-style: none; }}
+.idmore summary::-webkit-details-marker {{ display: none; }}
+.idmore summary:hover {{ color: var(--accent); }}
+.idmore .rid {{ display: block; }}
+table.lb td.ids .rid {{ display: block; }}
+.cards2 > .rec:last-child {{ grid-column: 1 / -1; }}
+.halfchart {{ max-width: 900px; }}
+@media (max-width: 1200px) {{
+  table.lb col.c-ids {{ width: 0; }}
+  table.lb td.ids, table.lb thead th:nth-child(8) {{ display: none; }}
+}}
+
 /* --- charts ------------------------------------------------------------ */
-svg.chart {{ display: block; width: 100%; background: var(--surface);
+svg.chart {{ display: block; width: 100%; height: auto; max-height: 420px; background: var(--surface);
              border: 1px solid var(--line-soft); border-radius: 10px; }}
 .empty-chart {{ background: var(--surface); border: 1px dashed var(--line); border-radius: 10px;
                 padding: 26px; text-align: center; color: var(--faint); font-size: 13.5px; }}
@@ -1970,7 +2048,6 @@ footer {{ color: var(--faint); font-size: 12.5px; margin-top: 36px; border-top: 
   .aside.boxed {{ max-width: 700px; }}
   .node {{ grid-template-columns: minmax(0, 1fr); }}
   .node-diff {{ border-left: 0; padding-left: 0; margin-top: 8px; }}
-  .tw.narrow {{ max-width: none; }}
   /* The stated leaderboard geometry is a wide-screen affordance; below that the
      columns go back to fitting themselves and the ruler shrinks with them. The
      axis label size is scaled up by the same factor the SVG is scaled down by,

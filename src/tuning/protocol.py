@@ -13,10 +13,9 @@ missing or unreadable file degrades to `None` rather than raising, because a
 dashboard that cannot find last month's roster should still render.
 
 Fields the ledger does not carry are reported as NOT_RECORDED rather than
-guessed. The one exception is the fight format, which no writer records yet
-and which is `1v1` for every run so far (`src.tools.localfight.build_scenario`
-puts exactly one entity on each of two teams); `fight_format` flags that it
-was assumed, so the page can say so.
+guessed. The one exception is the fight format: records written before
+2026-08-27 predate the field, and every run until then was `1v1`;
+`fight_format` flags that it was assumed, so the page can say so.
 """
 
 from __future__ import annotations
@@ -33,9 +32,9 @@ from src.tuning.ladder import damage_type
 
 NOT_RECORDED = "not recorded"
 
-# Every run recorded so far is a solo fight: one leek a side. Farmer (4v4) and
-# team (6v6) formats exist in the game and in src/tuning/ladder.py's panels,
-# but nothing has been benched in them.
+# Records older than the field are solo fights: one leek a side. Farmer (4v4)
+# and team (6v6) runs write the field (src/tuning/bench.py, perturb.py); only
+# 1v1 is rated (ledger.RATED_FORMAT).
 FORMAT_DEFAULT = "1v1"
 FORMAT_LABELS = {"1v1": "solo, one leek a side", "4v4": "farmer squads", "6v6": "team compositions"}
 
@@ -102,7 +101,7 @@ def _as_roster(data: dict | None, rec: Mapping[str, Any]) -> dict | None:
 
 
 def fight_format(rec: Mapping[str, Any]) -> tuple[str, bool]:
-    """(format, was it recorded). Nothing writes the field yet -- see the module note."""
+    """(format, was it recorded). Records before 2026-08-27 lack the field -- see the module note."""
     value = rec.get("format")
     return (str(value), True) if value else (FORMAT_DEFAULT, False)
 
