@@ -1,15 +1,29 @@
 #!/usr/bin/env python3
 """
-Danger Stats Tool - Display MapDanger operation cost statistics from leek registers.
+Danger Stats Tool - Display MapDanger operation cost statistics.
 
-Reads d_* registers written by MapDanger._flushDangerStats() and displays
-aggregated stats per item, grouped by dimension keys.
+MapDanger._flushDangerStats() emits one `##DANGER##<item>|<dims>:<kOps>,<n>`
+debug line per item per turn. This tool runs a few local fights, parses those
+lines out of the generator's AI logs, and displays the stats aggregated per
+item and grouped by dimension key.
+
+The stats used to be appended to the leeks' `d_*` registers on the website.
+That cost real operations every fight -- the register string grows without
+bound, so each flush read and concatenated a months-long string -- and it
+perturbed the AI's op-budget-truncated search. `--registers` still reads
+whatever is already stored there.
+
+The AI only emits the lines when `Benchmark.DANGER_STATS` is `true` in
+`tagadalive/Services/Benchmark`. It ships `false` (the guard and the whole
+accumulation then fold away at compile time), so flip it before collecting.
 
 Usage:
-    python -m src.tools.dangerstats                # Display all stats
-    python -m src.tools.dangerstats --html          # Open HTML dashboard in browser
-    python -m src.tools.dangerstats --clear         # Clear all d_* registers
+    python -m src.tools.dangerstats                 # 4 local fights, display stats
+    python -m src.tools.dangerstats --fights 12     # more samples
+    python -m src.tools.dangerstats --html          # HTML dashboard in browser
     python -m src.tools.dangerstats --json          # JSON output
+    python -m src.tools.dangerstats --registers     # legacy: read the site's d_* registers
+    python -m src.tools.dangerstats --registers --clear   # delete the site's d_* registers
 """
 
 import sys
@@ -22,6 +36,7 @@ from pathlib import Path
 
 from src.common import LeekWarsAPI, load_credentials
 from src.common.errors import TagadAIError
+from src.localfight.logs import collect_logs
 
 
 # Dimension key labels for display
@@ -30,6 +45,12 @@ MP_LABELS = {"l": "0-3", "m": "4-6", "h": "7-9", "x": "10+"}
 
 # Items to exclude from display (no longer monitored)
 EXCLUDED_ITEMS = {"burning", "repotting"}
+
+# Prefix of the AI's stats lines, mirroring Benchmark.DANGER_MARKER.
+DANGER_MARKER = "##DANGER##"
+
+# Memory is tight and other tuning runs may hold JVMs; never exceed this.
+MAX_WORKERS = 2
 
 
 def parse_dims(dims: str) -> dict:
@@ -64,6 +85,63 @@ def parse_register_value(value: str) -> list:
         except ValueError:
             continue
     return entries
+
+
+def registers_from_logs(result: dict, registers: dict | None = None) -> dict:
+    """Turn one generator result's `##DANGER##` lines into the register dict shape.
+
+    The AI emits `##DANGER##<item>|<dims>:<kOps>,<n>|...`, i.e. exactly the
+    payload that used to be stored under register `d_<item>`. Rebuilding that
+    same `{key: pipe-joined value}` dict lets every downstream function
+    (parse_register_value, aggregate_entries, display_stats, build_html)
+    stay untouched.
+
+    Pass `registers` to keep accumulating across fights.
+    """
+    if registers is None:
+        registers = {}
+    for _eid, _level, text in collect_logs(result):
+        if not text.startswith(DANGER_MARKER):
+            continue
+        body = text[len(DANGER_MARKER):]
+        if "|" not in body:
+            continue
+        item_name, value = body.split("|", 1)
+        if not item_name or not value:
+            continue
+        key = "d_" + item_name
+        registers[key] = registers[key] + "|" + value if key in registers else value
+    return registers
+
+
+def collect_local_registers(leeks: list, fights: int, seed: int, turns: int,
+                            workers: int, ai: str = "tagadalive/main") -> dict:
+    """Run `fights` local fights and harvest their `##DANGER##` lines.
+
+    Uses the same plumbing as the bench: leek builds pulled live from the API,
+    scenarios from `build_scenario`, fights through a persistent `GeneratorPool`.
+    """
+    from src.localfight.batch import GeneratorPool
+    from src.tools.localfight import build_entity, build_scenario, link_ai_tree, resolve_leeks
+
+    login, password = load_credentials()
+    api = LeekWarsAPI()
+    api.login(login, password)
+
+    chosen = resolve_leeks(api, leeks)
+    entities = [build_entity(api, leek["id"], team, ai)
+                for team, leek in enumerate(chosen, start=1)]
+    link_ai_tree(ai)
+    names = ", ".join(leek["name"] for leek in chosen)
+    print(f"  {fights} local fights ({names}), seeds {seed}..{seed + fights - 1}", file=sys.stderr)
+
+    jobs = [json.dumps(build_scenario(entities, seed + i, turns)) for i in range(fights)]
+    registers: dict = {}
+    with GeneratorPool(workers=min(workers, MAX_WORKERS)) as pool:
+        for result in pool.map(jobs):
+            if result:
+                registers_from_logs(result, registers)
+    return registers
 
 
 def aggregate_entries(entries: list) -> dict:
@@ -990,25 +1068,69 @@ def merge_items(*item_dicts: dict) -> dict:
     return merged
 
 
+def items_from_registers(registers: dict) -> dict:
+    """Aggregate a `{d_<item>: value}` dict into the per-item / per-dims structure."""
+    items = {}
+    for key, value in registers.items():
+        if not key.startswith("d_"):
+            continue
+        item_name = key[2:]
+        if item_name in EXCLUDED_ITEMS:
+            continue
+        entries = parse_register_value(value)
+        if entries:
+            items[item_name] = aggregate_entries(entries)
+    return items
+
+
 def main():
-    parser = argparse.ArgumentParser(description="Display MapDanger operation cost stats")
-    parser.add_argument("--clear", action="store_true", help="Clear all d_* registers (all accounts)")
+    parser = argparse.ArgumentParser(
+        description="Display MapDanger operation cost stats, collected from local fight logs",
+        epilog="The AI only emits the ##DANGER## lines when Benchmark.DANGER_STATS "
+               "is true in tagadalive/Services/Benchmark (it ships false so website "
+               "fights pay nothing for the stats).",
+    )
+    parser.add_argument("leeks", nargs="*",
+                        help="two leek names or ids to fight locally (default: first two)")
+    parser.add_argument("--fights", type=int, default=4, help="local fights to run (default: 4)")
+    parser.add_argument("--seed", type=int, default=1, help="first seed (default: 1)")
+    parser.add_argument("--turns", type=int, default=64, help="max turns per fight")
+    parser.add_argument("--workers", type=int, default=2,
+                        help=f"generator JVMs, capped at {MAX_WORKERS} (default: 2)")
+    parser.add_argument("--ai", default="tagadalive/main", help="AI path in the generator")
+    parser.add_argument("--registers", action="store_true",
+                        help="Legacy source: read the d_* registers already stored on the site")
+    parser.add_argument("--clear", action="store_true",
+                        help="Clear all d_* registers (all accounts); implies --registers")
     parser.add_argument("--json", action="store_true", help="JSON output")
     parser.add_argument("--html", action="store_true", help="Open HTML dashboard in browser")
     args = parser.parse_args()
 
+    if args.clear:
+        args.registers = True
+
+    all_items_list = []
+    all_registers: dict = {}
+
+    if not args.registers:
+        all_registers = collect_local_registers(args.leeks, args.fights, args.seed,
+                                                args.turns, args.workers, args.ai)
+        if not all_registers:
+            print("No ##DANGER## lines in the fight logs. Set "
+                  "`Benchmark.DANGER_STATS = true` in tagadalive/Services/Benchmark "
+                  "and re-run.", file=sys.stderr)
+        all_items_list.append(items_from_registers(all_registers))
+        label = "Local fights"
+        _finish(args, all_items_list, all_registers, label)
+        return
+
     _, password = load_credentials()
 
     # Fetch from all accounts
-    all_items_list = []
-    all_registers: dict = {}
-    all_leek_names = []
-
     for account in ALL_ACCOUNTS:
         try:
             leeks_info, registers = fetch_account_registers(account, password)
             names = [name for _, name in leeks_info]
-            all_leek_names.extend(names)
             print(f"  {account}: {', '.join(names)}", file=sys.stderr)
 
             # Merge raw registers for --clear and raw display
@@ -1018,16 +1140,7 @@ def main():
                 else:
                     all_registers[key] = value
 
-            # Build aggregated items for this account
-            items = {}
-            for key, value in registers.items():
-                item_name = key[2:]
-                if item_name in EXCLUDED_ITEMS:
-                    continue
-                entries = parse_register_value(value)
-                if entries:
-                    items[item_name] = aggregate_entries(entries)
-            all_items_list.append(items)
+            all_items_list.append(items_from_registers(registers))
         except Exception as e:
             print(f"  {account}: ERROR - {e}", file=sys.stderr)
 
@@ -1055,12 +1168,15 @@ def main():
         print(f"Cleared {cleared} danger stat registers across all accounts.")
         return
 
-    # Merge all accounts
+    _finish(args, all_items_list, all_registers,
+            "All accounts (" + ", ".join(ALL_ACCOUNTS) + ")")
+
+
+def _finish(args, all_items_list: list, all_registers: dict, label: str):
+    """Merge the aggregated items and render them in the requested format."""
     merged = merge_items(*all_items_list) if all_items_list else {}
     total_samples = sum(v["total_count"] for dims in merged.values() for v in dims.values())
     print(f"  Merged: {len(merged)} items, {total_samples:,} samples", file=sys.stderr)
-
-    label = "All accounts (" + ", ".join(ALL_ACCOUNTS) + ")"
 
     if args.json:
         print(json.dumps(merged, indent=2))
