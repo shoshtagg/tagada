@@ -349,9 +349,23 @@ three teams, sits exactly on the cap. A team panel squad is six ladder builds
 of level ~300, so `turret_entity` always builds at the cap and ignores the
 squad.
 
-- [ ] **Re-run the 6v6 non-inferiority bench** with turrets (panel
-      `data/panel_team_20260828.json`, v016 vs the reference, 12 × 25). The
-      pre-turret record stays in the ledger; new ones carry `pool: team`.
+**Squad non-inferiority settled** (2026-08-29, `data/logs/team_turret_20260829/`).
+The 6v6 re-run with turrets (b-6c4d5a53, 300 pairs, seeds 282001, pre-registered)
+gives v016-combo-all **35–22, p = 0.111 — no difference shown**, clustered share
+0.61 [0.44, 0.79], errors 10 against the reference's 17. Not behind and no worse
+on errors, so v016 passes the pre-registered criterion in 6v6; the pre-turret
+record (b-5e5f87d3, 36–16, p = 0.008) is void, and the turret damps the gap as
+you would expect once a team can be ended by killing it. Median 21 turns, so a
+panel of arbitrary ladder squads runs much longer than our own top-lineup
+challenge did (7).
+
+The 4v4 (b-293eb48e, 8–30, p = 0.000) stands and is the open problem: v016 is
+**behind the reference in farmer squads** while ahead in 1v1 and not behind in
+6v6. Nothing in the stack is format-aware, so this is either a real
+squad-specific regression of one of the four directions or a panel artefact —
+12 matchups over 6 farmer squads, `largest matchup 2-11 = 37% of B's sweeps`,
+i.e. one matchup carries a third of the verdict. Next step is an ablation on a
+wider farmer panel before touching the ship decision.
 
 - [ ] **Carnet lesson 8** on this session: a fit that does not transfer
       (pool dependence), and two bugs read off the health lines (crash
