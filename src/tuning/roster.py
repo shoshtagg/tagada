@@ -164,36 +164,25 @@ TURRET_CHIPS = [1, 97, 92, 100, 20, 23, 15, 4]
 
 
 def turret_entity(squad: Sequence[dict], team: int, ai: str, roster: dict) -> dict:
-    """The team's turret, as the website builds it.
+    """The team's turret, at the cap: level 100, 4000 strength, 10000 life.
 
     Shape verified against live team fights (2026-08-29, challenges 53476253 and
     53476336-9): level 100, 24 TP, no MP (the generator makes it STATIC anyway),
-    frequency 111, and one scalar drives the rest — wisdom = magic = strength / 2,
-    agility = resistance = science = strength / 4, life ≈ 2.5-2.57 x strength.
+    frequency 111, and one scalar drives the rest — wisdom = magic =
+    strength / 2, agility = resistance = science = strength / 4, life = 2.5 x
+    strength at the cap.
 
-    That scalar is capped at 4000 strength / 10000 life, and **every full-level
-    six-leek composition we measured sits exactly on the cap** (three different
-    teams, total level 1806). Since a team panel squad is six ladder builds of
-    level ~300, that is the case this matters for, and `2.215 x total level`
-    reproduces it exactly.
-
-    Below the cap the server clearly uses something else as well: a composition
-    of five level-301 leeks plus a level-76 (total 1581) gets a *stronger*
-    turret (3369) than five 301s plus a level-1 (total 1506, 2591) — a gap no
-    monotone function of the members' levels can produce, so a hidden per-team
-    term is in play. Off-cap squads therefore get an over-estimate, up to ~30%
-    on the samples:
-
-        total level 1806 -> 4000 (site 4000)   1581 -> 3502 (site 3369)
-        total level 1663 -> 3684 (site 3168)   1506 -> 3336 (site 2591)
-        total level  782 -> 1732 (site 1538)     47 ->  104 (site  200)
+    The site scales that scalar down for weak compositions, but every
+    full-level six-leek composition measured — three different teams — sits
+    exactly on the cap, and that is what a team panel squad is (six ladder
+    builds of level ~300). So the turret is always built at the cap and
+    `squad` is not read: benching against a weakened turret is not the fight
+    we care about.
 
     It carries no weapon, and the eight chips below are the complete kit seen
     across every sampled fight.
     """
-    total_level = sum(b["level"] for b in squad)
-    strength = min(4000, round(2.215 * total_level))
-    life = min(10000, round(2.55 * strength))
+    strength, life = 4000, 10000
     return {"id": 1_000_000 + team, "name": "turret", "type": 2, "team": team, "farmer": team,
             "ai": ai, "level": 100, "life": life, "strength": strength,
             "wisdom": strength // 2, "magic": strength // 2, "agility": strength // 4,

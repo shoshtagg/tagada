@@ -171,20 +171,16 @@ turret wins outright. Locally that needs an entity with `type: 2`:
 `EntityInfo` instantiates `Turret`, which applies a permanent `STATIC` state
 (it never moves), and `Map` clears obstacles five cells around it.
 
-`src/tuning/roster.py:turret_entity()` builds one the way the site does,
-measured on live challenges: level 100, 24 TP, no MP, frequency 111,
-wisdom = magic = strength / 2, agility = resistance = science = strength / 4,
-life ≈ 2.5-2.57 × strength, capped at **4000 strength / 10000 life**. Every
-full-level six-leek composition measured — three different teams — sits exactly
-on that cap, which is what a team panel squad (six ladder builds of level ~300)
-is, and `2.215 × total level` reproduces it exactly. Off-cap squads are
-over-estimated by up to ~30%: the server uses a hidden per-team term as well,
-since five level-301 leeks plus a level-76 get a *stronger* turret (3369) than
-five 301s plus a level-1 (2591), which no monotone function of member levels
-can do. It carries no weapon and eight chips — shock, venom, slow_down, thorn,
-shield, wall, motivation, cure — the complete kit seen across every sampled
-fight, and runs the same AI as its team (as on the site, where
-`team.turret_ai` points at the team's own AI).
+`src/tuning/roster.py:turret_entity()` builds one at the cap: level 100, 24 TP,
+no MP, frequency 111, **4000 strength / 10000 life**, wisdom = magic =
+strength / 2, agility = resistance = science = strength / 4. Shape and cap are
+measured on live challenges, where every full-level six-leek composition —
+three different teams — sits exactly there; the site scales the turret down for
+weak compositions, but a team panel squad is six ladder builds of level ~300,
+so the turret is always built at the cap. It carries no weapon and eight
+chips — shock, venom, slow_down, thorn, shield, wall, motivation, cure — the
+complete kit seen across every sampled fight, and runs the same AI as its team
+(as on the site, where `team.turret_ai` points at the team's own AI).
 
 Beware the legacy `type: 1` on stored builds: it used to mean "leek" back when
 the field was dead weight, and now means *bulb*, whose constructor fails and

@@ -337,17 +337,17 @@ enough to move an op-budget-truncated search. Registers are the likely source:
 long and ours start empty.
 
 The site's turret: level 100, 24 TP, no MP, frequency 111, wisdom = magic =
-strength/2, agility = resistance = science = strength/4, life ≈ 2.5–2.57 ×
-strength, **capped at 4000 / 10000**, no weapon, eight chips (shock, venom,
+strength/2, agility = resistance = science = strength/4, life = 2.5 x strength
+at the cap of **4000 / 10000**, no weapon, eight chips (shock, venom,
 slow_down, thorn, shield, wall, motivation, cure), and on our teams it already
 runs `main` (`team.turret_ai`). Four extra challenges between our own
-compositions (53476336-9) pinned the scaling: every full-level six-leek
-composition, across three teams, sits exactly on the cap — which is what a team
-panel squad is — so `2.215 × total level` is exact there. Off-cap it
-over-estimates by up to ~30%, and the server clearly uses a hidden per-team
-term: five level-301 leeks plus a level-76 (total 1581) get a *stronger* turret
-(3369) than five 301s plus a level-1 (total 1506, 2591), which no monotone
-function of member levels can produce.
+compositions (53476336-9) showed the site scales it down for weak
+compositions, by something no monotone function of member levels can produce
+(five level-301 leeks plus a level-76 get a *stronger* turret, 3369, than five
+301s plus a level-1, 2591) -- but every full-level six-leek composition, across
+three teams, sits exactly on the cap. A team panel squad is six ladder builds
+of level ~300, so `turret_entity` always builds at the cap and ignores the
+squad.
 
 - [ ] **Re-run the 6v6 non-inferiority bench** with turrets (panel
       `data/panel_team_20260828.json`, v016 vs the reference, 12 × 25). The
