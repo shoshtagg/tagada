@@ -39,23 +39,35 @@ from src.tuning.perturb import probe_ai
 
 CURRENT_AI = "tagadalive/main"
 
+# What the website plays for each pool: a solo fight, a farmer fight, or a team
+# fight -- which alone has a turret a side (same AI as the leeks) and is won by
+# killing it. The reduced fight type also gates getAlliedTurret()/getEnemyTurret().
+FIGHT_TYPE = {"solo": 0, "farmer": 1, "team": 2}
+
 
 def _label(b: dict) -> str:
     return f"{b['name']}#{b['id']}"
 
 
 def _jobs(roster: dict, matchups: list[tuple[list, list]], ai_a: str, ai_b: str, seeds: int,
-          first_seed: int, turns: int):
+          first_seed: int, turns: int, pool: str | None = None):
     """(matchup index, seed, a_slot, scenario json, squad sizes) for both orientations
     of every seed. A matchup is a pair of squads (single-build lists in 1v1); the
-    squads keep their order, only the AIs swap, so team 1 is always squad a."""
+    squads keep their order, only the AIs swap, so team 1 is always squad a.
+
+    `pool` picks the format: a team pool gets each side a turret, so the sizes
+    it reports (which map entity ids to sides) count it in."""
+    fight_type = FIGHT_TYPE.get(pool or "solo", 0)
+    turrets = pool == "team"
+    extra = 1 if turrets else 0
     out = []
     for m, (sa, sb) in enumerate(matchups):
         for a_slot, (ai1, ai2) in enumerate(((ai_a, ai_b), (ai_b, ai_a))):
             for s in range(seeds):
-                ents = R.matchup_entities(roster, sa, sb, ai1, ai2)
-                out.append((m, first_seed + s, a_slot, json.dumps(build_scenario(ents, first_seed + s, turns)),
-                            (len(sa), len(sb))))
+                ents = R.matchup_entities(roster, sa, sb, ai1, ai2, turrets)
+                out.append((m, first_seed + s, a_slot,
+                            json.dumps(build_scenario(ents, first_seed + s, turns, fight_type)),
+                            (len(sa) + extra, len(sb) + extra)))
     return out
 
 
@@ -176,7 +188,7 @@ def screen(roster_path: Path, pairs: int, seeds: int, first_seed: int, turns: in
     noisy = probe_ai(log_range)
     link_ai_tree(CURRENT_AI)
     print(f"{pairs} matchups x {seeds} seeds x 2 ({fmt}): current AI vs randomised copy {noisy}", file=sys.stderr)
-    js = _jobs(roster, matchups, CURRENT_AI, noisy, seeds, first_seed, turns)
+    js = _jobs(roster, matchups, CURRENT_AI, noisy, seeds, first_seed, turns, pool)
     fights, _stats = _play(js, jobs)
     verdicts = _pairs(js, fights)
     rows = []
@@ -231,10 +243,12 @@ def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, tur
         panel = {**panel, "builds": {str(b["id"]): b for b in roster["leeks"]}}
     matchups = _matchups_of(panel)
     fmt = R.squad_size(matchups)
+    pool = panel.get("pool") or ("solo" if fmt == "1v1" else None)
     for ai in {ai_a, ai_b}:
         link_ai_tree(ai)
-    print(f"A = {ai_a}  B = {ai_b}  {len(matchups)} matchups x {seeds} seeds x 2 ({fmt})", file=sys.stderr)
-    js = _jobs(roster, matchups, ai_a, ai_b, seeds, first_seed, turns)
+    kind = {"team": "team fight, turret a side", "farmer": "farmer fight", "solo": "solo fight"}.get(pool, "solo fight")
+    print(f"A = {ai_a}  B = {ai_b}  {len(matchups)} matchups x {seeds} seeds x 2 ({fmt}, {kind})", file=sys.stderr)
+    js = _jobs(roster, matchups, ai_a, ai_b, seeds, first_seed, turns, pool)
     fights, stats = _play(js, jobs)
     verdicts = _pairs(js, fights)
     health = _health(js, fights, stats)
@@ -264,7 +278,7 @@ def run(panel_path: Path, ai_a: str, ai_b: str, seeds: int, first_seed: int, tur
         rec = L.append_record("bench", {
             "a": version_a or L.version_of_ai(ai_a) or ai_a,
             "b": version_b or L.version_of_ai(ai_b) or ai_b,
-            "format": fmt, "ai_a": ai_a, "ai_b": ai_b, "turns": turns, "alpha": alpha,
+            "format": fmt, "pool": pool, "ai_a": ai_a, "ai_b": ai_b, "turns": turns, "alpha": alpha,
             "panel": str(panel_path), "seeds": {"first": first_seed, "count": seeds},
             "preregistered": bool(preregistered), "per_matchup": per_matchup,
             "totals": {"pairs": n, "sweep_a": sa, "sweep_b": sb, "split": n - sa - sb, "p": p},

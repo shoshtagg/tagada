@@ -157,12 +157,61 @@ def squad_size(matchups) -> str:
     return f"{n}v{n}"
 
 
-def matchup_entities(roster: dict, a: Sequence[dict], b: Sequence[dict], ai_a: str, ai_b: str) -> list:
+# The turret's kit, as seen on leekwars team fights (2026-08-29): it never
+# carries a weapon and only casts these -- shock, venom, slow_down, thorn to
+# harass, shield, wall, motivation, cure to support its team.
+TURRET_CHIPS = [1, 97, 92, 100, 20, 23, 15, 4]
+
+
+def turret_entity(squad: Sequence[dict], team: int, ai: str, roster: dict) -> dict:
+    """The team's turret, as the website builds it.
+
+    Shape verified against live team fights (2026-08-29, challenges 53476253 and
+    53476336-9): level 100, 24 TP, no MP (the generator makes it STATIC anyway),
+    frequency 111, and one scalar drives the rest — wisdom = magic = strength / 2,
+    agility = resistance = science = strength / 4, life ≈ 2.5-2.57 x strength.
+
+    That scalar is capped at 4000 strength / 10000 life, and **every full-level
+    six-leek composition we measured sits exactly on the cap** (three different
+    teams, total level 1806). Since a team panel squad is six ladder builds of
+    level ~300, that is the case this matters for, and `2.215 x total level`
+    reproduces it exactly.
+
+    Below the cap the server clearly uses something else as well: a composition
+    of five level-301 leeks plus a level-76 (total 1581) gets a *stronger*
+    turret (3369) than five 301s plus a level-1 (total 1506, 2591) — a gap no
+    monotone function of the members' levels can produce, so a hidden per-team
+    term is in play. Off-cap squads therefore get an over-estimate, up to ~30%
+    on the samples:
+
+        total level 1806 -> 4000 (site 4000)   1581 -> 3502 (site 3369)
+        total level 1663 -> 3684 (site 3168)   1506 -> 3336 (site 2591)
+        total level  782 -> 1732 (site 1538)     47 ->  104 (site  200)
+
+    It carries no weapon, and the eight chips below are the complete kit seen
+    across every sampled fight.
+    """
+    total_level = sum(b["level"] for b in squad)
+    strength = min(4000, round(2.215 * total_level))
+    life = min(10000, round(2.55 * strength))
+    return {"id": 1_000_000 + team, "name": "turret", "type": 2, "team": team, "farmer": team,
+            "ai": ai, "level": 100, "life": life, "strength": strength,
+            "wisdom": strength // 2, "magic": strength // 2, "agility": strength // 4,
+            "resistance": strength // 4, "science": strength // 4, "frequency": 111,
+            "tp": 24, "mp": 0, "cores": roster["cores"], "ram": roster["ram"],
+            "weapons": [], "chips": list(TURRET_CHIPS)}
+
+
+def matchup_entities(roster: dict, a: Sequence[dict], b: Sequence[dict], ai_a: str, ai_b: str,
+                     turrets: bool = False) -> list:
     """Scenario entities for squad `a` (team 1) against squad `b` (team 2).
 
     Single builds keep the historical ids (a build against itself bumps the
     second id by one, so old seeds replay unchanged); squads get `id * 10 + team`,
-    unique even when a leek sits on both sides."""
+    unique even when a leek sits on both sides.
+
+    `turrets` appends each team's turret last, running the same AI as its
+    leeks -- a website team fight, where killing the turret wins outright."""
     if len(a) == 1 and len(b) == 1:
         ents = [entity(roster, a[0], 1, ai_a), entity(roster, b[0], 2, ai_b)]
         if ents[0]["id"] == ents[1]["id"]:
@@ -172,6 +221,9 @@ def matchup_entities(roster: dict, a: Sequence[dict], b: Sequence[dict], ai_a: s
     for t, ents in enumerate(teams, 1):
         for e in ents:
             e["id"] = e["id"] * 10 + t
+    if turrets:
+        for t, (squad, ai) in enumerate(((a, ai_a), (b, ai_b)), 1):
+            teams[t - 1].append(turret_entity(squad, t, ai, roster))
     return teams
 
 

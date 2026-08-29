@@ -134,6 +134,13 @@ the read follows the link, so the symlink passes the escape check.
 but never parsed, so every local fight uses a randomly generated map. Only the
 per-entity `cell` influences placement.
 
+It also drops the fight `type`, the `context`, and each entity's `type`, even
+though `Generator.runScenario()` uses the first two and `EntityInfo` uses the
+third. Our batch worker sets them back after parsing
+(`java/BatchMain.applyExtras`), so **they work through `GeneratorPool` and not
+on the one-shot path** (`java -jar generator.jar`, `runner.py`), which runs the
+stock entry point: a one-shot fight is always a solo-type fight with no turret.
+
 Per entity, the fields that matter:
 
 | Field | Effect |
@@ -143,12 +150,46 @@ Per entity, the fields that matter:
 | `cores` | operation budget: `cores × 1_000_000` per turn |
 | `ram` | memory budget: `min(50, ram) × 8_000_000` |
 | `life` | total AND starting HP |
-| `type` | 1 = leek (0 is `Leek.class` indexing, don't use it) |
+| `type` | entity class: **0 leek**, 1 bulb, 2 turret (see below) |
 | `farmer`, `team` | must match an entry in `farmers` / `teams` |
 
 A level-301 leek runs at 18-19 cores, i.e. an 18-19M op budget — matching the
 site. Leaving `cores` at the dataclass default of 1 gives the AI 1M ops and it
 will blow the limit immediately.
+
+### Fight type and turrets: what makes a team fight a team fight
+
+`type` is the **reduced** fight type — `State.TYPE_SOLO` 0, `TYPE_FARMER` 1,
+`TYPE_TEAM` 2 — not the full `TYPE_*_GARDEN` code. It changes exactly two
+things: `getAlliedTurret()` / `getEnemyTurret()` return null outside a team
+fight (`FightClass`), and battle-royale / chest-hunt placement. So a farmer
+fight and a solo fight play identically; a team fight does not.
+
+A website team fight has **one turret per team**, and `Team.isDead()` ends the
+team the moment its turret dies, whatever its leeks are doing — killing the
+turret wins outright. Locally that needs an entity with `type: 2`:
+`EntityInfo` instantiates `Turret`, which applies a permanent `STATIC` state
+(it never moves), and `Map` clears obstacles five cells around it.
+
+`src/tuning/roster.py:turret_entity()` builds one the way the site does,
+measured on live challenges: level 100, 24 TP, no MP, frequency 111,
+wisdom = magic = strength / 2, agility = resistance = science = strength / 4,
+life ≈ 2.5-2.57 × strength, capped at **4000 strength / 10000 life**. Every
+full-level six-leek composition measured — three different teams — sits exactly
+on that cap, which is what a team panel squad (six ladder builds of level ~300)
+is, and `2.215 × total level` reproduces it exactly. Off-cap squads are
+over-estimated by up to ~30%: the server uses a hidden per-team term as well,
+since five level-301 leeks plus a level-76 get a *stronger* turret (3369) than
+five 301s plus a level-1 (2591), which no monotone function of member levels
+can do. It carries no weapon and eight chips — shock, venom, slow_down, thorn,
+shield, wall, motivation, cure — the complete kit seen across every sampled
+fight, and runs the same AI as its team (as on the site, where
+`team.turret_ai` points at the team's own AI).
+
+Beware the legacy `type: 1` on stored builds: it used to mean "leek" back when
+the field was dead weight, and now means *bulb*, whose constructor fails and
+takes the whole fight down with `entity is null`.
+`build_scenario()` rewrites it to 0.
 
 ### Weapon ids are ITEM ids, chip ids are not
 

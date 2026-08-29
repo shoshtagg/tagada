@@ -175,7 +175,7 @@ def build_entity(api: LeekWarsAPI, leek_id: int, team: int, ai: str) -> dict:
         "id": leek_id,
         "name": leek["name"],
         "ai": ai,
-        "type": 1,
+        "type": 0,
         "farmer": team,
         "team": team,
         "level": leek["level"],
@@ -196,15 +196,33 @@ def build_entity(api: LeekWarsAPI, leek_id: int, team: int, ai: str) -> dict:
     }
 
 
-def build_scenario(entities: list, seed: int | None, max_turns: int) -> dict:
-    """Two entities (one a side), or two lists of entities (a squad a side)."""
+def _entity_type(entity: dict) -> dict:
+    """Legacy `type: 1` means leek, not bulb.
+
+    Every build snapshotted before 2026-08-29 carries it, because the entity
+    type used to be dead weight -- `Scenario.fromFile()` never read it. Now
+    that the batch worker applies it, 1 would pick EntityInfo's Bulb class
+    (0 Leek, 1 Bulb, 2 Turret) and the fight would die on a null entity. We
+    never place a bulb from a scenario (summons are created in-fight), so the
+    old value can only have meant a leek."""
+    return {**entity, "type": 0} if entity.get("type") == 1 else entity
+
+
+def build_scenario(entities: list, seed: int | None, max_turns: int, fight_type: int = 0) -> dict:
+    """Two entities (one a side), or two lists of entities (a squad a side).
+
+    `fight_type` is the reduced fight type (0 solo, 1 farmer, 2 team). It only
+    takes effect through the batch worker (java/BatchMain.applyExtras); the
+    one-shot runner uses the stock entry point, which drops the key."""
     teams = [list(entities[0]), list(entities[1])] if isinstance(entities[0], list) else [[entities[0]], [entities[1]]]
+    teams = [[_entity_type(e) for e in team] for team in teams]
     scenario = {
         "farmers": [{"id": 1, "name": "P1", "country": "fr"},
                     {"id": 2, "name": "P2", "country": "fr"}],
         "teams": [{"id": 1, "name": "T1"}, {"id": 2, "name": "T2"}],
         "entities": teams,
         "max_turns": max_turns,
+        "type": fight_type,
     }
     if seed is not None:
         scenario["random_seed"] = seed

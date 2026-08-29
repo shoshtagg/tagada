@@ -7,10 +7,13 @@ serializing them to the generator's JSON format.
 The generator only reads `random_seed`, `max_turns`, `farmers`, `teams` and
 `entities` from this JSON — `map` is serialized but ignored by
 `Scenario.fromFile()`, so every local fight runs on a randomly generated map.
-`context` and `type` are ignored the same way, and both default to 0: a local
-fight is always `CONTEXT_TEST`, whose only effect is a Nexus map type (-1)
-instead of the garden's random 0-4. Adding either key to the JSON does
-nothing at all.
+
+`type` (the fight type), `context` and an entity's `type` are ignored by
+`Scenario.fromFile()` too, but our batch worker applies them after parsing
+(see java/BatchMain.applyExtras), so they DO work through `GeneratorPool` —
+which is what every bench uses. They still do nothing on the one-shot path
+(`java -jar generator.jar`, src/localfight/runner.py), which runs the stock
+entry point: a one-shot fight is always a solo-type fight with no turret.
 See src/localfight/README.md for the full generator contract.
 """
 
@@ -28,6 +31,17 @@ import random
 # a real build can be passed through unchanged. An id the generator doesn't
 # know is dropped with a stderr line nobody reads and the leek fights
 # bare-handed — validate before running.
+# Entity classes, in EntityInfo's order (Leek, Bulb, Turret).
+ENTITY_LEEK = 0
+ENTITY_BULB = 1
+ENTITY_TURRET = 2
+
+# Reduced fight types (State.TYPE_*). Only TYPE_TEAM enables getAlliedTurret()
+# and getEnemyTurret() for the AI.
+FIGHT_SOLO = 0
+FIGHT_FARMER = 1
+FIGHT_TEAM = 2
+
 ITEM_PISTOL = 37
 ITEM_MACHINE_GUN = 38
 ITEM_SHOTGUN = 41
@@ -76,8 +90,10 @@ class LeekConfig:
     weapons: list[int] = field(default_factory=lambda: [ITEM_PISTOL])
     chips: list[int] = field(default_factory=list)
 
-    # Entity type (1 = leek, don't use 0)
-    type: int = 1
+    # Entity type: EntityInfo picks the class from this index — 0 Leek,
+    # 1 Bulb, 2 Turret. A turret is static (no MP), plays for its team and
+    # takes the team down with it when it dies (Team.isDead).
+    type: int = ENTITY_LEEK
 
     def to_dict(self) -> dict:
         """Serialize to generator JSON format."""
@@ -153,6 +169,9 @@ class Scenario:
     # Maximum turns before draw
     max_turns: int = 64
 
+    # Reduced fight type: solo, farmer or team (see FIGHT_* above).
+    fight_type: int = FIGHT_SOLO
+
     def to_dict(self) -> dict:
         """Serialize to generator JSON format."""
         # Build farmers from unique farmer IDs
@@ -181,6 +200,7 @@ class Scenario:
             "entities": entities,
             "map": self.map.to_dict(),
             "max_turns": self.max_turns,
+            "type": self.fight_type,
         }
 
         if self.random_seed is not None:

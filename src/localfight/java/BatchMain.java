@@ -12,9 +12,17 @@ import java.nio.charset.StandardCharsets;
 import com.leekwars.generator.Generator;
 import com.leekwars.generator.Log;
 import com.leekwars.generator.outcome.Outcome;
+import com.leekwars.generator.scenario.EntityInfo;
 import com.leekwars.generator.scenario.Scenario;
 import com.leekwars.generator.test.LocalDbRegisterManager;
 import com.leekwars.generator.test.LocalTrophyManager;
+import com.leekwars.generator.util.Json;
+import com.leekwars.generator.util.Util;
+
+import tools.jackson.databind.node.ArrayNode;
+import tools.jackson.databind.node.ObjectNode;
+
+import java.util.List;
 
 import leekscript.compiler.LeekScript;
 import leekscript.compiler.resolver.NativeFileSystem;
@@ -61,7 +69,9 @@ public class BatchMain {
 			if (line.isEmpty()) continue;
 			String out;
 			try {
-				Scenario scenario = Scenario.fromFile(new File(line));
+				File file = new File(line);
+				Scenario scenario = Scenario.fromFile(file);
+				if (scenario != null) applyExtras(scenario, file);
 				if (scenario == null) {
 					out = "{\"error\":\"Failed to parse scenario\"}";
 				} else {
@@ -74,6 +84,41 @@ public class BatchMain {
 				out = "{\"error\":" + quote(sw.toString()) + "}";
 			}
 			results.println(out);
+		}
+	}
+
+	/**
+	 * Applies the scenario keys `Scenario.fromFile()` drops on the floor.
+	 *
+	 * Two of them decide whether a fight is the same game the website plays:
+	 *
+	 * - `type` is the REDUCED fight type (State.TYPE_SOLO 0, TYPE_FARMER 1,
+	 *   TYPE_TEAM 2). The parser never reads it, so every local fight was a
+	 *   solo one whatever the team sizes, and `getAlliedTurret()` /
+	 *   `getEnemyTurret()` (FightClass, gated on TYPE_TEAM) always returned
+	 *   null.
+	 * - an entity's `type` picks its class from EntityInfo's table
+	 *   (0 Leek, 1 Bulb, 2 Turret). Also never read, so a turret could not be
+	 *   built at all -- and a team dies with its turret (Team.isDead), which
+	 *   is the whole win condition of a website team fight.
+	 *
+	 * Both fields are public on the parsed objects, so this fixes them up
+	 * afterwards instead of patching the generator, which is rebuilt from
+	 * upstream by scripts/setup_generator.sh.
+	 */
+	static void applyExtras(Scenario scenario, File file) {
+		ObjectNode json = Json.parseObject(Util.readFile(file));
+		if (json.hasNonNull("type")) scenario.type = json.get("type").intValue();
+		if (json.hasNonNull("context")) scenario.context = json.get("context").intValue();
+		ArrayNode teams = (ArrayNode) json.get("entities");
+		if (teams == null) return;
+		for (int t = 0; t < teams.size() && t < scenario.entities.size(); t++) {
+			ArrayNode entities = (ArrayNode) teams.get(t);
+			List<EntityInfo> parsed = scenario.entities.get(t);
+			for (int i = 0; i < entities.size() && i < parsed.size(); i++) {
+				ObjectNode e = (ObjectNode) entities.get(i);
+				if (e.hasNonNull("type")) parsed.get(i).type = e.get("type").intValue();
+			}
 		}
 	}
 

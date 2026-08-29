@@ -303,6 +303,56 @@ clear zero again; v007 +0.34 [−0.03, +0.74] does not, which is the fragile
 read it always was. Decision pending: rate without panel effects by default,
 or keep the dummies but estimate them from version-vs-version benches only.
 
+**Local squad fights were not the game the site plays** (2026-08-29).
+`Scenario.fromFile()` silently drops the fight `type`, the `context` and each
+entity's `type`, so every local fight ran as a solo-type fight and a turret
+could not be built at all. Our batch worker now reapplies them after parsing
+(`java/BatchMain.applyExtras`), which keeps the generator itself stock for
+`setup_generator.sh`; the one-shot path (`java -jar generator.jar`) still
+ignores them. `bench` takes the format from the panel's pool: solo 0, farmer 1,
+team 2 plus a turret a side, running the same versioned AI as its leeks, and
+each bench record now carries `pool`. One trap on the way: every stored build
+carries a legacy `"type": 1`, which used to be dead weight and now means *bulb*
+— it crashed the fight with `entity is null`, so `build_scenario` rewrites it
+to 0.
+
+Consequences for what is already recorded: a farmer fight and a solo fight are
+mechanically identical in the generator (the reduced type only gates
+`getAlliedTurret`/`getEnemyTurret` and battle-royale placement), so the **4v4
+result stands** — v016 behind the reference, sweeps 8–30, p = 0.000, 300 pairs.
+The **6v6 result is void**: it was a deathmatch with no turret and no
+turret win condition. Team fights are now 7–8 turns, like the site's 6–10,
+instead of 20+.
+
+**Iso check against the website** (2026-08-29, same-seed challenges between two
+accounts both carrying the reference, verified file by file): the challenge API
+takes a `seed`, so the same fight can be replayed locally. Solo 53476251,
+farmer 53476252 and team 53476253 (our top lineup Tagadattaque challenged
+against itself, by composition id) all reproduce with **identical map obstacles,
+identical starting cells — turrets included — same winner and, in solo and
+team, the same turn count**. Action streams match for 32 / 16 / 137 actions and
+then diverge on a weapon pick; per-entity ops differ by ~0.4% in solo, which is
+enough to move an op-budget-truncated search. Registers are the likely source:
+`MapDanger._flushDangerStats` appends to them every fight, so the site's are
+long and ours start empty.
+
+The site's turret: level 100, 24 TP, no MP, frequency 111, wisdom = magic =
+strength/2, agility = resistance = science = strength/4, life ≈ 2.5–2.57 ×
+strength, **capped at 4000 / 10000**, no weapon, eight chips (shock, venom,
+slow_down, thorn, shield, wall, motivation, cure), and on our teams it already
+runs `main` (`team.turret_ai`). Four extra challenges between our own
+compositions (53476336-9) pinned the scaling: every full-level six-leek
+composition, across three teams, sits exactly on the cap — which is what a team
+panel squad is — so `2.215 × total level` is exact there. Off-cap it
+over-estimates by up to ~30%, and the server clearly uses a hidden per-team
+term: five level-301 leeks plus a level-76 (total 1581) get a *stronger* turret
+(3369) than five 301s plus a level-1 (total 1506, 2591), which no monotone
+function of member levels can produce.
+
+- [ ] **Re-run the 6v6 non-inferiority bench** with turrets (panel
+      `data/panel_team_20260828.json`, v016 vs the reference, 12 × 25). The
+      pre-turret record stays in the ledger; new ones carry `pool: team`.
+
 - [ ] **Carnet lesson 8** on this session: a fit that does not transfer
       (pool dependence), and two bugs read off the health lines (crash
       asymmetry, stale compiled cache). Not written yet.
