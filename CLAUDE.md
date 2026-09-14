@@ -154,16 +154,28 @@ python -m src.tools.localfight --json               # raw generator output
 
 **CRITICAL: Upload Safety** — AI files are identified by their full path (e.g. `Model/Combos/Action`, `main`). Always run `aisync list` (full output, not grep) to verify paths before upload. `put` reports "'<path>' is VALID" or "'<path>' has ERRORS" after upload — check it. Run a test fight after bulk edits.
 
-**CRITICAL: there are FIVE accounts, and `tagadalive` must be pushed to all of them**:
+**CRITICAL: there are THIRTEEN accounts, and `tagadalive` must be pushed to all of them**:
 `tagadai` (the default from `.env`), `tagadanar`, `tagadagain`, `tagadalone`,
-`tagadalton`. Any AI change is only half-shipped until every one has it:
+`tagadalton`, `tagadalive`, `tagadamore`, `tagadamasio`, `tagadaveniradieux`,
+`tagadalloween`, `tagadapasltemps`, `tagadark`, `tagadamned`. All share the `.env`
+password, and every leek on them runs `main`. Any AI change is only half-shipped
+until every one has it:
 
 ```bash
 python -m src.tools.aisync push tagadalive                      # tagadai (default)
-for a in tagadanar tagadagain tagadalone tagadalton; do
+for a in tagadanar tagadagain tagadalone tagadalton tagadalive tagadamore \
+         tagadamasio tagadaveniradieux tagadalloween tagadapasltemps tagadark tagadamned; do
   python -m src.tools.aisync --account $a push tagadalive
 done
 ```
+
+The VPS gardener also plays `tagadargb` (its own 1-core AI in folder `rgb/`) and
+`tagadabsurde` — never push tagadalive to those two.
+
+**First push to a fresh account: push twice.** Each file compiles as it is written, so
+files uploaded before their includes exist cache a broken compile, and `main` reports
+thousands of errors even once the tree is complete. A second `push` clears it. Confirm
+with `api.write_ai('main', code)`: the result's `problems` must hold no level-0 entries.
 
 **`aisync sync` compares PATHS ONLY** — `cmd_sync` diffs the path sets and never looks
 at file contents. "overlap: 84, only local: 0, only remote: 0" is therefore *not*
