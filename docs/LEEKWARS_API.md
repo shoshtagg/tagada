@@ -397,6 +397,63 @@ POST /garden/start-team-challenge
 
 ---
 
+## Fight Result Structure & Action Types
+
+`GET /fight/get/{id}` returns a wrapper. The replay lives under **`data`** — not
+at the top level, and not in `report`, which is only the end-of-fight summary
+(duration, win, bonus):
+
+```json
+{"id": 53229131, "status": 2, "winner": 1, "report": {"duration": 8, "win": true},
+ "data": {"leeks": [], "map": {}, "actions": [], "dead": {}, "ops": {}}}
+```
+Winner: -1=pending, 0=draw, 1=team1, 2=team2.
+
+### Action Types
+
+**These were renumbered upstream.** `USE_WEAPON` was 1, `USE_CHIP` was 2,
+`SET_WEAPON` was 3, death was 210 — the generator's `Action.java` still carries
+the old values commented out as `USE_WEAPON_OLD`. The old numbers appear in no
+fight log any more, so code holding them matches nothing and silently reports no
+weapon or chip use at all. Worse than a miss: 302 used to mean "remove effect"
+and now means "add chip effect". Verified against both `Action.java` and a live
+`/fight/get` response.
+
+**Two payloads carry less than they used to.** `USE_WEAPON`/`USE_CHIP` no longer
+name the acting leek, and `LEEK_TURN` no longer carries TP/MP. The actor is
+whoever the most recent `LEEK_TURN` named, and the weapon that fired is whatever
+the last `SET_WEAPON` selected — both have to be tracked while walking the list.
+
+| ID | Action | Format | Description |
+|----|--------|--------|-------------|
+| 0 | START_FIGHT | `[0, team2_size, team1_size]` | Battle begins |
+| 5 | PLAYER_DEAD | `[5, leek_id]` | Entity died |
+| 6 | NEW_TURN | `[6, turn_number]` | New round starts |
+| 7 | LEEK_TURN | `[7, leek_id]` | Leek's turn begins — **no TP/MP** |
+| 8 | END_TURN | `[8, leek_id]` | Leek's turn ends |
+| 9 | SUMMON | | Bulb summoned |
+| 10 | MOVE_TO | `[10, leek_id, dest_cell, [path]]` | Movement |
+| 11 | KILL | | Kill credited |
+| 12 | USE_CHIP | `[12, chip_id, cell, success]` | Chip use — **caster implied** |
+| 13 | SET_WEAPON | `[13, weapon_id]` | Weapon selected by the current actor |
+| 16 | USE_WEAPON | `[16, cell, success]` | Attack — **no leek id, no weapon id** |
+| 100 | PT_LOST | `[100, leek_id, amount]` | Action points spent |
+| 101 | LIFE_LOST | `[101, leek_id, amount, erosion]` | Direct damage taken. Only one of five damage codes — see 107-110 |
+| 102 | PM_LOST | `[102, leek_id, amount]` | Movement points spent |
+| 103 | LIFE_WIN | `[103, leek_id, amount]` | Health restored |
+| 107 / 108 / 109 / 110 | NOVA / DAMAGE_RETURN / LIFE / POISON damage | `[id, leek_id, amount, erosion]` | Damage by family. `leek_id` is the **victim**, not the attacker |
+| ~~111~~ | — | | Present in `Action.java`, never emitted. `DamageType.AFTEREFFECT` maps to **110**, not 111 |
+| 203 | SAY | `[203, message]` | `say()` output |
+| 205 | SHOW_CELL | | `mark()` / cell highlight |
+| 301 / 302 | ADD_WEAPON_EFFECT / ADD_CHIP_EFFECT | | Status effect applied |
+| 303 | REMOVE_EFFECT | | Status effect expired |
+| 1000 / 1002 | ERROR / AI_ERROR | | AI crash or op-limit interrupt |
+
+`debug()`/`debugW()`/`debugE()` output is **not** in the action list — fetch it
+with `?logs=true` or `/fight/get-logs/{id}`.
+
+---
+
 ## Fight Endpoints
 
 ### Get Fight Results — [VERIFIED]

@@ -19,6 +19,8 @@ Usage:
     python -m src.tools.aisync rmdir <path>
     python -m src.tools.aisync download <dir>
     python -m src.tools.aisync sync <dir> [--account login]  # compare local<->remote
+    python -m src.tools.aisync push <dir> [--verify]         # bulk upload one account
+    python -m src.tools.aisync pushall <dir> [--verify]      # bulk upload every live account
 """
 
 import argparse
@@ -29,7 +31,16 @@ import time
 from pathlib import Path
 
 from src.common import LeekWarsAPI, load_credentials
-from src.common.errors import TagadAIError
+from src.common.errors import APIError, TagadAIError
+
+# Every account whose leeks run tagadalive's `main`; tagadai is the .env default.
+LIVE_ACCOUNTS = [
+    "tagadai", "tagadanar", "tagadagain", "tagadalone", "tagadalton", "tagadalive",
+    "tagadamore", "tagadamasio", "tagadaveniradieux", "tagadalloween",
+    "tagadapasltemps", "tagadark", "tagadamned",
+]
+# Played by the VPS gardener with their own AI: a tagadalive push would clobber it.
+NEVER_PUSH = {"tagadargb", "tagadabsurde"}
 
 
 # --------------------------------------------------------------------------- #
@@ -202,7 +213,7 @@ def cmd_push(api: LeekWarsAPI, args):
     local = _collect_local(root)
     if not local:
         print("No local files found", file=sys.stderr)
-        return
+        return False
 
     remote = {f["path"]: f for f in api.list_ais()}
     remote_folders = set(api.list_ai_folders())
@@ -217,7 +228,7 @@ def cmd_push(api: LeekWarsAPI, args):
 
     if not targets:
         print("Nothing to upload (everything matches).", file=sys.stderr)
-        return
+        return True
 
     # Ensure parent folders exist (deepest-last)
     needed_folders = set()
@@ -236,6 +247,7 @@ def cmd_push(api: LeekWarsAPI, args):
                 print(f"  WARN: mkdir {folder} failed: {e}", file=sys.stderr)
 
     # Upload files
+    created = []
     uploaded = 0
     for path in sorted(targets):
         code = (root / path).read_text(encoding="utf-8")
@@ -244,6 +256,7 @@ def cmd_push(api: LeekWarsAPI, args):
                 folder = path.rsplit("/", 1)[0] if "/" in path else ""
                 name = path.rsplit("/", 1)[-1]
                 api.create_ai(name, folder=folder, version=4)
+                created.append(path)
                 time.sleep(0.2)
             api.write_ai(path, code)
             print(f"  push   {path} ({len(code)} chars)", file=sys.stderr)
@@ -252,7 +265,77 @@ def cmd_push(api: LeekWarsAPI, args):
         except Exception as e:
             print(f"  ERROR  {path}: {e}", file=sys.stderr)
 
+    # Files written before their includes existed cache a broken compile;
+    # a second write of the whole set clears it.
+    if created:
+        print(f"{len(created)} new files: second pass to recompile.", file=sys.stderr)
+        for path in sorted(targets):
+            try:
+                api.write_ai(path, (root / path).read_text(encoding="utf-8"))
+                time.sleep(0.15)
+            except Exception as e:
+                print(f"  ERROR  {path} (pass 2): {e}", file=sys.stderr)
+
     print(f"Uploaded {uploaded}/{len(targets)} files.", file=sys.stderr)
+
+    if getattr(args, "verify", False):
+        return _verify(api, root, sorted(local))
+    return uploaded == len(targets)
+
+
+def _read_with_backoff(api: LeekWarsAPI, path: str) -> str:
+    """/ai/read is rate-limited: back off and retry instead of failing."""
+    for attempt in range(6):
+        try:
+            return api.read_ai(path)
+        except APIError as e:
+            if "rate_limit" not in str(e) or attempt == 5:
+                raise
+            time.sleep(2 ** attempt)
+    raise AssertionError("unreachable")
+
+
+def _verify(api: LeekWarsAPI, root: Path, paths: list[str]) -> bool:
+    """Read every file back and compare contents, then check `main` compiles."""
+    mismatches = []
+    for path in paths:
+        try:
+            remote_code = _read_with_backoff(api, path)
+        except APIError as e:
+            mismatches.append(f"{path} (unreadable: {e})")
+            continue
+        if remote_code != (root / path).read_text(encoding="utf-8"):
+            mismatches.append(path)
+        time.sleep(0.3)
+
+    api.refresh_farmer()
+    main = next((f for f in api.list_ais() if f["path"] == "main"), None)
+    main_ok = main is not None and bool(main.get("valid"))
+
+    for m in mismatches:
+        print(f"  DIFF   {m}", file=sys.stderr)
+    print(f"verify: {len(paths) - len(mismatches)}/{len(paths)} identical, "
+          f"main {'VALID' if main_ok else 'has ERRORS'}", file=sys.stderr)
+    return not mismatches and main_ok
+
+
+def cmd_pushall(args, password: str):
+    """Push the tree to every LIVE_ACCOUNTS login, one session each."""
+    failed = []
+    for login in LIVE_ACCOUNTS:
+        print(f"=== {login} ===", file=sys.stderr)
+        try:
+            api = LeekWarsAPI()
+            api.login(login, password)
+            if not cmd_push(api, args):
+                failed.append(login)
+        except Exception as e:
+            print(f"  ERROR  {login}: {e}", file=sys.stderr)
+            failed.append(login)
+    print(f"pushall: {len(LIVE_ACCOUNTS) - len(failed)}/{len(LIVE_ACCOUNTS)} OK"
+          + (f", failed: {' '.join(failed)}" if failed else ""), file=sys.stderr)
+    if failed:
+        sys.exit(1)
 
 
 def cmd_sync(api: LeekWarsAPI, args):
@@ -346,6 +429,16 @@ def main():
     sp.add_argument("directory")
     sp.add_argument("--only-changed", action="store_true",
                     help="Skip files whose remote char-count matches local byte-count")
+    sp.add_argument("--verify", action="store_true",
+                    help="Read every file back, compare contents, check main compiles")
+    sp.add_argument("--force", action="store_true",
+                    help="Allow pushing to a NEVER_PUSH account")
+
+    sp = sub.add_parser("pushall", help="push to every live account (LIVE_ACCOUNTS)")
+    sp.add_argument("directory")
+    sp.add_argument("--verify", action="store_true",
+                    help="Read every file back, compare contents, check main compiles")
+    sp.set_defaults(only_changed=False)
 
     args = p.parse_args()
 
@@ -357,10 +450,15 @@ def main():
         login, password = load_credentials()
         if args.account:
             login = args.account
+        if args.command == "pushall":
+            cmd_pushall(args, password)
+            return
+        if args.command == "push" and login in NEVER_PUSH and not args.force:
+            raise TagadAIError(f"{login} runs its own AI; refusing to push (use --force)")
         api = LeekWarsAPI()
         api.login(login, password)
 
-        {
+        ok = {
             "list":     cmd_list,
             "get":      cmd_get,
             "put":      cmd_put,
@@ -375,6 +473,8 @@ def main():
             "sync":     cmd_sync,
             "push":     cmd_push,
         }[args.command](api, args)
+        if ok is False:
+            sys.exit(1)
 
     except TagadAIError as e:
         print(f"ERROR: {e}", file=sys.stderr)
