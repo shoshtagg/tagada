@@ -19,16 +19,27 @@ Usage:
     python -m src.tools.aisync rmdir <path>
     python -m src.tools.aisync download <dir>
     python -m src.tools.aisync sync <dir> [--account login]  # compare local<->remote
-    python -m src.tools.aisync push <dir> [--verify]         # bulk upload one account
-    python -m src.tools.aisync pushall <dir> [--verify]      # bulk upload every live account
+    python -m src.tools.aisync push <dir> [--verify] [--full]        # bulk upload one account
+    python -m src.tools.aisync pushall <dir> [--verify] [--full] [--jobs N]  # every live account
+
+Incremental push: each account keeps a manifest at `.cache/aisync/<login>.json`
+(path -> {sha256, chars} of the content last verified on that account). A push
+without a manifest is a full push; with one, only changed/missing/drifted files
+are uploaded and re-verified. `--full` ignores the manifest and does a full
+push + full verify, rebuilding it from scratch. `pushall` runs accounts
+concurrently (`--jobs`, default 4).
 """
 
 import argparse
+import hashlib
 import json
 import os
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from typing import Callable
 
 from src.common import LeekWarsAPI, load_credentials
 from src.common.errors import APIError, TagadAIError
@@ -41,6 +52,34 @@ LIVE_ACCOUNTS = [
 ]
 # Played by the VPS gardener with their own AI: a tagadalive push would clobber it.
 NEVER_PUSH = {"tagadargb", "tagadabsurde"}
+
+# Per-account manifest of what's known-synced (repo root: this file is
+# src/tools/aisync.py, so parents[2] is the repo root). Gitignored (.cache/).
+MANIFEST_DIR = Path(__file__).resolve().parents[2] / ".cache" / "aisync"
+
+
+def _manifest_path(login: str) -> Path:
+    """Path to the sync manifest for one account."""
+    return MANIFEST_DIR / f"{login}.json"
+
+
+def _load_manifest(login: str) -> dict[str, dict]:
+    """Load {path: {"sha256": ..., "chars": ...}} for `login`, or {} if absent/corrupt."""
+    path = _manifest_path(login)
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _save_manifest(login: str, manifest: dict[str, dict]) -> None:
+    """Persist the sync manifest for `login`, creating `.cache/aisync/` if needed."""
+    path = _manifest_path(login)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(manifest, indent=2, sort_keys=True), encoding="utf-8")
 
 
 # --------------------------------------------------------------------------- #
@@ -202,33 +241,61 @@ def _collect_local(root: Path) -> dict[str, int]:
     return out
 
 
-def cmd_push(api: LeekWarsAPI, args):
+def cmd_push(api: LeekWarsAPI, args, log: Callable[[str], None] | None = None) -> bool:
     """Upload every local file under <directory> to its matching remote path.
 
-    Creates missing folders & files. Optionally restricts to files that differ
-    from the remote (--only-changed, based on byte length — remote char count
-    can differ slightly due to UTF-8 multi-byte but catches most real changes).
+    Creates missing folders & files. Target selection, in priority order:
+      - `--full`: every local file (ignores the manifest; forces a full re-verify
+        and rebuilds the manifest from scratch).
+      - a manifest exists for this account (`.cache/aisync/<login>.json`, written
+        by a prior successful `--verify` run): only files whose local sha256
+        differs from the manifest, files missing remotely, or files whose
+        remote `total_chars` drifted from the manifest-recorded char count
+        (catches edits made through the web editor, outside this tool).
+      - no manifest, `--only-changed`: files missing remotely or whose remote
+        `total_chars` differs from the local char count (both sides are char
+        counts now — comparing local byte-length to remote char-count used to
+        under/over-count multi-byte UTF-8 content).
+      - otherwise: every local file (today's default).
+
+    `log` receives each output line instead of printing straight to stderr, so
+    `cmd_pushall` can buffer per-account output; plain `push` defaults to
+    printing to stderr as before.
     """
+    log = log or (lambda msg: print(msg, file=sys.stderr))
+
     root = Path(args.directory)
     local = _collect_local(root)
     if not local:
-        print("No local files found", file=sys.stderr)
+        log("No local files found")
         return False
+
+    local_text = {p: (root / p).read_text(encoding="utf-8") for p in local}
+    local_sha = {p: hashlib.sha256(t.encode("utf-8")).hexdigest() for p, t in local_text.items()}
+    local_chars = {p: len(t) for p, t in local_text.items()}
+
+    login = (api.farmer or {}).get("login", "?")
+    full = getattr(args, "full", False)
+    manifest = {} if full else _load_manifest(login)
 
     remote = {f["path"]: f for f in api.list_ais()}
     remote_folders = set(api.list_ai_folders())
 
-    if args.only_changed:
-        targets = {
-            p: sz for p, sz in local.items()
-            if p not in remote or remote[p].get("total_chars", -1) != sz
-        }
+    if full or not manifest:
+        if not full and args.only_changed:
+            targets = {
+                p for p in local
+                if p not in remote or remote[p].get("total_chars", -1) != local_chars[p]
+            }
+        else:
+            targets = set(local)
     else:
-        targets = dict(local)
-
-    if not targets:
-        print("Nothing to upload (everything matches).", file=sys.stderr)
-        return True
+        targets = {
+            p for p in local
+            if p not in remote
+            or manifest.get(p, {}).get("sha256") != local_sha[p]
+            or remote[p].get("total_chars", -1) != manifest.get(p, {}).get("chars", -2)
+        }
 
     # Ensure parent folders exist (deepest-last)
     needed_folders = set()
@@ -241,16 +308,18 @@ def cmd_push(api: LeekWarsAPI, args):
             try:
                 api.create_folder(folder)
                 remote_folders.add(folder)
-                print(f"  mkdir  {folder}", file=sys.stderr)
+                log(f"  mkdir  {folder}")
                 time.sleep(0.2)
             except Exception as e:
-                print(f"  WARN: mkdir {folder} failed: {e}", file=sys.stderr)
+                log(f"  WARN: mkdir {folder} failed: {e}")
 
     # Upload files
     created = []
     uploaded = 0
+    if not targets:
+        log("Nothing to upload (everything matches).")
     for path in sorted(targets):
-        code = (root / path).read_text(encoding="utf-8")
+        code = local_text[path]
         try:
             if path not in remote:
                 folder = path.rsplit("/", 1)[0] if "/" in path else ""
@@ -259,28 +328,51 @@ def cmd_push(api: LeekWarsAPI, args):
                 created.append(path)
                 time.sleep(0.2)
             api.write_ai(path, code)
-            print(f"  push   {path} ({len(code)} chars)", file=sys.stderr)
+            log(f"  push   {path} ({len(code)} chars)")
             uploaded += 1
             time.sleep(0.15)
         except Exception as e:
-            print(f"  ERROR  {path}: {e}", file=sys.stderr)
+            log(f"  ERROR  {path}: {e}")
 
     # Files written before their includes existed cache a broken compile;
     # a second write of the whole set clears it.
     if created:
-        print(f"{len(created)} new files: second pass to recompile.", file=sys.stderr)
+        log(f"{len(created)} new files: second pass to recompile.")
         for path in sorted(targets):
             try:
-                api.write_ai(path, (root / path).read_text(encoding="utf-8"))
+                api.write_ai(path, local_text[path])
                 time.sleep(0.15)
             except Exception as e:
-                print(f"  ERROR  {path} (pass 2): {e}", file=sys.stderr)
+                log(f"  ERROR  {path} (pass 2): {e}")
 
-    print(f"Uploaded {uploaded}/{len(targets)} files.", file=sys.stderr)
+    if targets:
+        log(f"Uploaded {uploaded}/{len(targets)} files.")
 
-    if getattr(args, "verify", False):
-        return _verify(api, root, sorted(local))
-    return uploaded == len(targets)
+    success = uploaded == len(targets)
+
+    do_verify = full or getattr(args, "verify", False)
+    if not do_verify:
+        return success
+
+    # Full verify re-checks everything; incremental verify only re-checks what
+    # was just uploaded — but `main`'s validity is always checked either way.
+    verify_paths = sorted(local) if full else sorted(targets)
+    matched, main_ok = _verify(api, local_text, verify_paths, log)
+
+    # Only a path read back identical this run gets its manifest entry
+    # refreshed; a path that wasn't a target keeps its entry as-is (still
+    # correct, since its local sha hasn't moved); anything else is dropped so
+    # a failed/unverified file is never reported as synced next run. Paths no
+    # longer local are dropped for free, since we only iterate `local`.
+    new_manifest = {}
+    for p in local:
+        if p in matched:
+            new_manifest[p] = {"sha256": local_sha[p], "chars": local_chars[p]}
+        elif p not in targets and manifest.get(p, {}).get("sha256") == local_sha[p]:
+            new_manifest[p] = manifest[p]
+    _save_manifest(login, new_manifest)
+
+    return success and len(matched) == len(verify_paths) and main_ok
 
 
 def _read_with_backoff(api: LeekWarsAPI, path: str) -> str:
@@ -295,45 +387,82 @@ def _read_with_backoff(api: LeekWarsAPI, path: str) -> str:
     raise AssertionError("unreachable")
 
 
-def _verify(api: LeekWarsAPI, root: Path, paths: list[str]) -> bool:
-    """Read every file back and compare contents, then check `main` compiles."""
-    mismatches = []
+def _verify(
+    api: LeekWarsAPI,
+    local_text: dict[str, str],
+    paths: list[str],
+    log: Callable[[str], None],
+) -> tuple[set[str], bool]:
+    """Read back `paths` and compare to `local_text`, then check `main` compiles.
+
+    `main`'s validity is always checked, even when `paths` is empty — a
+    pushall run that had nothing to upload still needs to know the account
+    compiles cleanly. Returns (paths that matched, main_ok).
+    """
+    matched: set[str] = set()
     for path in paths:
         try:
             remote_code = _read_with_backoff(api, path)
         except APIError as e:
-            mismatches.append(f"{path} (unreadable: {e})")
+            log(f"  DIFF   {path} (unreadable: {e})")
             continue
-        if remote_code != (root / path).read_text(encoding="utf-8"):
-            mismatches.append(path)
+        if remote_code == local_text[path]:
+            matched.add(path)
+        else:
+            log(f"  DIFF   {path}")
         time.sleep(0.3)
 
     api.refresh_farmer()
     main = next((f for f in api.list_ais() if f["path"] == "main"), None)
     main_ok = main is not None and bool(main.get("valid"))
 
-    for m in mismatches:
-        print(f"  DIFF   {m}", file=sys.stderr)
-    print(f"verify: {len(paths) - len(mismatches)}/{len(paths)} identical, "
-          f"main {'VALID' if main_ok else 'has ERRORS'}", file=sys.stderr)
-    return not mismatches and main_ok
+    log(f"verify: {len(matched)}/{len(paths)} identical, "
+        f"main {'VALID' if main_ok else 'has ERRORS'}")
+    return matched, main_ok
+
+
+def _push_one_account(login: str, password: str, args) -> tuple[bool, list[str]]:
+    """Log in as `login` and push, buffering output lines for ordered printing."""
+    lines: list[str] = []
+    try:
+        api = LeekWarsAPI()
+        api.login(login, password)
+        ok = cmd_push(api, args, log=lines.append)
+    except Exception as e:
+        lines.append(f"  ERROR  {login}: {e}")
+        ok = False
+    return ok, lines
 
 
 def cmd_pushall(args, password: str):
-    """Push the tree to every LIVE_ACCOUNTS login, one session each."""
-    failed = []
-    for login in LIVE_ACCOUNTS:
-        print(f"=== {login} ===", file=sys.stderr)
-        try:
-            api = LeekWarsAPI()
-            api.login(login, password)
-            if not cmd_push(api, args):
+    """Push the tree to every LIVE_ACCOUNTS login, `--jobs` sessions in parallel.
+
+    Each account gets its own LeekWarsAPI session (own requests.Session, so
+    concurrent logins/uploads don't share cookies or auth headers). Output is
+    buffered per account and printed as one block once that account finishes,
+    so concurrent runs stay as readable as the old sequential ones.
+    """
+    jobs = max(1, getattr(args, "jobs", None) or 4)
+    failed: list[str] = []
+    print_lock = threading.Lock()
+
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        futures = {
+            pool.submit(_push_one_account, login, password, args): login
+            for login in LIVE_ACCOUNTS
+        }
+        for future in as_completed(futures):
+            login = futures[future]
+            ok, lines = future.result()
+            if not ok:
                 failed.append(login)
-        except Exception as e:
-            print(f"  ERROR  {login}: {e}", file=sys.stderr)
-            failed.append(login)
+            with print_lock:
+                print(f"=== {login} ===", file=sys.stderr)
+                for line in lines:
+                    print(line, file=sys.stderr)
+
     print(f"pushall: {len(LIVE_ACCOUNTS) - len(failed)}/{len(LIVE_ACCOUNTS)} OK"
-          + (f", failed: {' '.join(failed)}" if failed else ""), file=sys.stderr)
+          + (f", failed: {' '.join(sorted(failed))}" if failed else ""), file=sys.stderr)
     if failed:
         sys.exit(1)
 
@@ -428,16 +557,25 @@ def main():
     sp = sub.add_parser("push", help="Upload local directory to remote (bulk)")
     sp.add_argument("directory")
     sp.add_argument("--only-changed", action="store_true",
-                    help="Skip files whose remote char-count matches local byte-count")
+                    help="With no manifest yet: skip files whose remote char-count "
+                         "matches the local one")
     sp.add_argument("--verify", action="store_true",
-                    help="Read every file back, compare contents, check main compiles")
+                    help="Read back uploaded files (or everything with --full), "
+                         "compare contents, check main compiles")
+    sp.add_argument("--full", action="store_true",
+                    help="Ignore the manifest: upload and re-verify every file")
     sp.add_argument("--force", action="store_true",
                     help="Allow pushing to a NEVER_PUSH account")
 
     sp = sub.add_parser("pushall", help="push to every live account (LIVE_ACCOUNTS)")
     sp.add_argument("directory")
     sp.add_argument("--verify", action="store_true",
-                    help="Read every file back, compare contents, check main compiles")
+                    help="Read back uploaded files (or everything with --full), "
+                         "compare contents, check main compiles")
+    sp.add_argument("--full", action="store_true",
+                    help="Ignore each account's manifest: upload and re-verify everything")
+    sp.add_argument("--jobs", type=int, default=4,
+                    help="Parallel account sessions (default 4)")
     sp.set_defaults(only_changed=False)
 
     args = p.parse_args()

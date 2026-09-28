@@ -29,7 +29,8 @@ python -m src.tools.aisync mkdir <path>          # Create folder
 python -m src.tools.aisync rmdir <path>          # Delete folder
 python -m src.tools.aisync download <dir>        # Download everything
 python -m src.tools.aisync sync <dir>            # Compare local vs remote
-python -m src.tools.aisync push <dir>            # Bulk upload local tree
+python -m src.tools.aisync push <dir> [--verify] [--full]         # Bulk upload local tree
+python -m src.tools.aisync pushall <dir> [--verify] [--full] [--jobs N]  # Every live account
 python -m src.tools.aisync --account <login> <cmd>   # Switch account
 
 # Test Runner
@@ -114,9 +115,18 @@ python -m src.tools.aisync --account tagadanar push tagadalive --verify   # one 
   run tagadalive. `push` refuses `tagadargb` / `tagadabsurde` without `--force`.
 - `push` does a second write pass automatically when it created files (first push to a fresh account
   caches broken compiles otherwise).
-- `--verify` reads every file back (with rate-limit backoff) and checks that `main` compiles.
+- `--verify` reads the uploaded files back (everything with `--full`, rate-limit backoff) and checks that `main` compiles.
   `aisync sync` compares **paths only** and is not evidence that an account is up to date.
 - `total_chars` from `list_ais()` is the size of the whole include tree, not the file.
+- **Incremental push**: each account keeps a manifest at `.cache/aisync/<login>.json` (path -> sha256
+  + char count of the content last verified there), written after a successful `push`/`pushall`
+  `--verify`. The next push only uploads files whose local sha differs, files missing remotely, or
+  files whose remote `total_chars` drifted from the manifest (a web-editor edit). No manifest yet =>
+  full push, same as before. `--full` ignores the manifest and forces a full upload + full verify,
+  rebuilding it from scratch.
+- `pushall` runs its 13 accounts concurrently (`--jobs`, default 4), one `LeekWarsAPI` session per
+  account; each account's log lines are buffered and printed as one `=== login ===` block once it
+  finishes.
 
 ## Benching & analysis
 
