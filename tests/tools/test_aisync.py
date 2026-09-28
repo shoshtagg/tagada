@@ -105,6 +105,8 @@ def _no_real_sleeps(monkeypatch):
     """These tests are pure logic; the real sleeps only exist to respect
     LeekWars' rate limits, which don't apply to FakeAPI."""
     monkeypatch.setattr(aisync.time, "sleep", lambda _seconds: None)
+    # FakeAPI has no HTTP session to throttle
+    monkeypatch.setattr(aisync, "_throttled", lambda api: api)
 
 
 LOCAL_FILES = {

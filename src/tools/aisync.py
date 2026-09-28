@@ -57,6 +57,29 @@ NEVER_PUSH = {"tagadargb", "tagadabsurde"}
 # src/tools/aisync.py, so parents[2] is the repo root). Gitignored (.cache/).
 MANIFEST_DIR = Path(__file__).resolve().parents[2] / ".cache" / "aisync"
 
+# LeekWars API budget: 5 requests/s for the whole process, whatever the thread
+MIN_REQUEST_INTERVAL = 0.2
+_rate_lock = threading.Lock()
+_next_request_at = 0.0
+
+
+def _throttled(api: LeekWarsAPI) -> LeekWarsAPI:
+    """Route every request of `api` through the process-wide 5 req/s limiter."""
+    send = api.session.request
+
+    def request(*a, **kw):
+        global _next_request_at
+        with _rate_lock:
+            now = time.monotonic()
+            wait = _next_request_at - now
+            _next_request_at = max(now, _next_request_at) + MIN_REQUEST_INTERVAL
+        if wait > 0:
+            time.sleep(wait)
+        return send(*a, **kw)
+
+    api.session.request = request
+    return api
+
 
 def _manifest_path(login: str) -> Path:
     """Path to the sync manifest for one account."""
@@ -425,7 +448,7 @@ def _push_one_account(login: str, password: str, args) -> tuple[bool, list[str]]
     """Log in as `login` and push, buffering output lines for ordered printing."""
     lines: list[str] = []
     try:
-        api = LeekWarsAPI()
+        api = _throttled(LeekWarsAPI())
         api.login(login, password)
         ok = cmd_push(api, args, log=lines.append)
     except Exception as e:
@@ -593,7 +616,7 @@ def main():
             return
         if args.command == "push" and login in NEVER_PUSH and not args.force:
             raise TagadAIError(f"{login} runs its own AI; refusing to push (use --force)")
-        api = LeekWarsAPI()
+        api = _throttled(LeekWarsAPI())
         api.login(login, password)
 
         ok = {
