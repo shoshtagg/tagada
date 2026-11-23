@@ -24,6 +24,7 @@ Notes:
 """
 
 import argparse
+import hashlib
 import json
 import sys
 from pathlib import Path
@@ -81,6 +82,16 @@ def _java_hash(text: str) -> int:
     return h - (1 << 32) if h >= (1 << 31) else h
 
 
+def _key_hash(key: str) -> str:
+    """AIFile.getKeyHash(): first 64 bits of the key's SHA-256, unsigned, in base 36."""
+    n = int.from_bytes(hashlib.sha256(key.encode()).digest()[:8], "big")
+    digits = ""
+    while n:
+        n, r = divmod(n, 36)
+        digits = "0123456789abcdefghijklmnopqrstuvwxyz"[r] + digits
+    return digits or "0"
+
+
 def _drop_stale_compiled(generator_dir: Path, ai_path: str, tree: Path) -> int:
     """Throw away the generator's compiled classes for `ai_path` when any file of
     its tree is newer than they are.
@@ -97,16 +108,18 @@ def _drop_stale_compiled(generator_dir: Path, ai_path: str, tree: Path) -> int:
     if not cache.is_dir():
         return 0
     ident = _java_hash(str(generator_dir / ai_path)) & 0xFFFFFFF
-    cls = cache / f"AI_{ident}.class"
-    if not cls.exists():
-        return 0
     newest = max((f.stat().st_mtime for f in tree.rglob("*") if f.is_file()), default=0.0)
-    if newest <= cls.stat().st_mtime:
-        return 0
     removed = 0
-    for f in list(cache.glob(f"AI_{ident}.*")) + list(cache.glob(f"AI_{ident}$*")):
-        f.unlink()
-        removed += 1
+    # Old names AI_<id>; since leekscript dddcc4a (2026-11) AI_<key hash>, AIFile.getKeyHash()
+    for name in (str(ident), _key_hash(f"{ident}:0:{Path(ai_path).name}")):
+        cls = cache / f"AI_{name}.class"
+        if not cls.exists() or newest <= cls.stat().st_mtime:
+            continue
+        for f in list(cache.glob(f"AI_{name}.*")) + list(cache.glob(f"AI_{name}$*")):
+            f.unlink()
+            removed += 1
+    if not removed:
+        return 0
     print(f"dropped {removed} stale compiled files of {ai_path} (tree newer than its cache)", file=sys.stderr)
     return removed
 

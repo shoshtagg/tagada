@@ -68,8 +68,20 @@ if [ ! -d "$GENERATOR/.git" ]; then
 	git clone --depth=1 "$GENERATOR_REPO" "$GENERATOR"
 else
 	log "Updating the generator"
-	git -C "$GENERATOR" fetch --depth=1 "$GENERATOR_REPO" master
-	git -C "$GENERATOR" reset --hard FETCH_HEAD
+	# Local fork: our patches live on branch `tagadai` (FarmerLog cap, state injection for the
+	# placement study — POLICY.md); upstream master is rebased under them, never reset over them.
+	git -C "$GENERATOR" fetch "$GENERATOR_REPO" master
+	if git -C "$GENERATOR" show-ref --verify --quiet refs/heads/tagadai; then
+		git -C "$GENERATOR" checkout -q tagadai
+		if ! git -C "$GENERATOR" rebase FETCH_HEAD; then
+			git -C "$GENERATOR" rebase --abort
+			echo "setup_generator: rebase of branch tagadai onto upstream master conflicts; resolve it by hand in $GENERATOR" >&2
+			exit 1
+		fi
+		git -C "$GENERATOR" branch -f master FETCH_HEAD
+	else
+		git -C "$GENERATOR" reset --hard FETCH_HEAD
+	fi
 fi
 
 # The leekscript submodule is a separate Gradle project (the compiler and
@@ -86,7 +98,12 @@ git -C "$GENERATOR/leekscript" fetch --depth=1 origin "$LEEKSCRIPT_COMMIT"
 git -C "$GENERATOR/leekscript" checkout --force "$LEEKSCRIPT_COMMIT"
 
 # --- GraalVM isolate ---------------------------------------------------
-if [ ! -f "$GENERATOR/libs/$ISOLATE_JAR" ]; then
+# Upstream pins the image (tag + sha256) in libs/isolate-image.txt and ships its own fetcher,
+# which re-downloads when the pin moves; the URL below is only the fallback for old checkouts.
+if [ -f "$GENERATOR/libs/fetch-isolate.sh" ]; then
+	log "Checking the GraalVM isolate image against libs/isolate-image.txt"
+	sh "$GENERATOR/libs/fetch-isolate.sh"
+elif [ ! -f "$GENERATOR/libs/$ISOLATE_JAR" ]; then
 	log "Downloading the GraalVM isolate image (~127 MB)"
 	mkdir -p "$GENERATOR/libs"
 	curl -fsSL -o "$GENERATOR/libs/$ISOLATE_JAR" "$ISOLATE_URL"
