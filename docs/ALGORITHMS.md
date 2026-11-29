@@ -13,29 +13,24 @@ Ce document décrit les algorithmes de recherche de combos implémentés dans l'
 3. [ComboExplorer (mode par défaut)](#comboexplorer-mode-par-défaut)
 4. [ActionKnapsack](#actionknapsack)
 5. [ComboBuilder et Combo.add](#combobuilder-et-comboadd)
-6. [MCTS](#mcts)
-7. [BeamSearch](#beamsearch)
-8. [Scoring et coefficients figés](#scoring-et-coefficients-figés)
-9. [Changer de mode](#changer-de-mode)
+6. [Scoring et coefficients figés](#scoring-et-coefficients-figés)
 
 ---
 
 ## Vue d'ensemble
 
-`AI.mode` (dans `AI/AI`) n'a que **trois** constantes :
+`AI.mode` (dans `AI/AI`) n'a plus qu'**une** constante :
 
 | Mode | Constante | Fichier | Rôle |
 |------|-----------|---------|------|
-| Combo Explorer | `MODE_COMBO_EXPLORER = 9` | `AI/Algorithms/ComboExplorer` | Exploration multi-phase, **mode par défaut**, utilisé par `main` |
-| MCTS | `MODE_MCTS = 1` | `AI/Algorithms/MCTS` | Arbre de recherche UCB1, existe toujours mais n'est pas le chemin actif |
-| Beam Search | `MODE_BEAM = 2` | `AI/Algorithms/BeamSearch` | Faisceau de candidats, existe toujours mais n'est pas le chemin actif |
+| Combo Explorer | `MODE_COMBO_EXPLORER = 9` | `AI/Algorithms/ComboExplorer` | Exploration multi-phase, utilisé par `main` |
 
 `tagadalive/main` fixe `AI.mode = AI.MODE_COMBO_EXPLORER`. Il n'existe plus de PTS, plus
-d'UnifiedMCTS, et aucun mode hybride (`Hybrid` est un fichier présent dans
-`AI/Algorithms/` mais aucune constante `MODE_HYBRID*` ne le sélectionne — vérifier son
-statut réel avant de s'y fier, ce document n'a pas audité son contenu).
+d'UnifiedMCTS. **MCTS, BeamSearch et Hybrid ont été supprimés le 2026-11-29** (récupérables
+depuis l'historique git) : leur sélection UCB1 / top-K était effectivement gloutonne et ils
+n'étaient jamais le chemin actif.
 
-`AI/Algorithms/` contient aussi `ActionKnapsack`, `BulbGreedy` et `ComboBuilder`, qui ne
+`AI/Algorithms/` contient aussi `ActionKnapsack`, `BulbGreedy`, `BulbChain` et `ComboBuilder`, qui ne
 sont pas des modes sélectionnables via `AI.mode` mais des briques utilisées par
 `ComboExplorer`.
 
@@ -157,56 +152,6 @@ elle a un score positif en isolation.
 
 ---
 
-## MCTS
-
-**Fichier** : `AI/Algorithms/MCTS`. Toujours présent, sélectionnable via
-`AI.MODE_MCTS`, mais **pas le mode par défaut**.
-
-Arbre de recherche classique avec sélection UCB1 :
-
-```leekscript
-static final real EXPLORATION_CONSTANT = 1.414  // sqrt(2)
-```
-
-```leekscript
-real getUCBScore(real explorationConstant) {
-    if (this.visits == 0) return 999999.0
-    real exploitation = this.totalValue / this.visits
-    real exploration = explorationConstant * sqrt(log(this.parent!.visits as real) / this.visits)
-    return exploitation + exploration
-}
-```
-
-**Point important** : `totalValue` accumule des scores de combo bruts, qui sont
-couramment de l'ordre de plusieurs milliers (kills, dégâts, buffs). Le terme
-d'exploitation (`totalValue / visits`) est donc lui-même de cet ordre de grandeur,
-alors que le terme d'exploration (`1.414 × sqrt(ln(visits_parent)/visits)`) reste
-petit (grandeur unitaire à quelques dizaines dans les régimes usuels de `visits`).
-En pratique, le terme d'exploitation domine presque toujours la sélection : **cette
-implémentation de MCTS est donc effectivement gloutonne**, ce qui explique pourquoi
-elle n'est pas le chemin porteur de l'IA (`ComboExplorer` a pris ce rôle).
-
----
-
-## BeamSearch
-
-**Fichier** : `AI/Algorithms/BeamSearch`. Toujours présent, sélectionnable via
-`AI.MODE_BEAM`, pas le mode par défaut.
-
-Maintient un faisceau de largeur fixe des meilleures séquences partielles :
-
-1. À chaque profondeur, étend chaque état du faisceau avec toutes les actions
-   valides, note les candidats par score d'action seul.
-2. Garde les `BEAM_WIDTH` meilleurs candidats.
-3. La position finale n'est évaluée qu'à la fin, sur les candidats survivants du
-   faisceau final (`totalScore = actionScore + positionScore`) — pas à chaque niveau
-   intermédiaire, pour rester bon marché en opérations.
-
-Pas de structure arborescente (mémoire linéaire en `beam_width × depth`), pas de
-rollout, pas d'UCB1 — sélection purement gloutonne du top-K à chaque niveau.
-
----
-
 ## Scoring et coefficients figés
 
 **Fichier** : `HiddenKnowledges/ScoringConfig`, `HiddenKnowledges/Scoring`.
@@ -231,26 +176,3 @@ Ce détail renforce le point de la section précédente : la "connaissance du fu
 de l'IA est essentiellement figée en début de tour, sauf le peu que
 `ComboExplorer`/`Combo`/`Consequences` recalculent explicitement pendant la
 construction d'un combo (chaînage de conséquences, kills, buffs).
-
----
-
-## Changer de mode
-
-Dans `tagadalive/main` :
-
-```leekscript
-// ╔═════════════════════════════════════════════════════════════════════╗
-// ║                      ALGORITHM CONFIGURATION                        ║
-// ╠═════════════════════════════════════════════════════════════════════╣
-// ║  MODE_MCTS             Full tree search                             ║
-// ║  MODE_BEAM             Multi-path beam search                       ║
-// ║  MODE_COMBO_EXPLORER   Multi-phase exploration [DEFAULT]            ║
-// ╚═════════════════════════════════════════════════════════════════════╝
-AI.mode = AI.MODE_COMBO_EXPLORER
-```
-
-Après modification, uploader `main` :
-
-```bash
-python -m src.tools.aisync put main tagadalive/main
-```

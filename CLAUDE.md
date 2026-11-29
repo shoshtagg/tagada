@@ -49,7 +49,7 @@ tagadai/                      # git repo: Python tooling + docs
 ├── tagadargb/                # separate 1-core AI (remote folder rgb/), never pushed with tagadalive
 └── tagadalive/               # separate git repo: ACTIVE AI, LeekScript v4
     ├── main, auto            # entry point / include root
-    ├── AI/AI, AI/Algorithms/ # mode dispatch; ComboExplorer, ActionKnapsack, ComboBuilder, MCTS, BeamSearch, BulbGreedy, Hybrid
+    ├── AI/AI, AI/Algorithms/ # mode dispatch; ComboExplorer, ActionKnapsack, ComboBuilder, BulbGreedy, BulbChain
     ├── Model/                # Entity, Item, Cell, Action, Combo
     ├── Controlers/           # BattleState, Fight, Maps/ (MapDanger, MapCellScore, MapAction…)
     ├── Services/             # Damages, Benchmark
@@ -122,9 +122,9 @@ message only if both come back empty.
 ### Architecture
 
 - `main` sets `AI.mode`: `MODE_COMBO_EXPLORER` (**default**; fixed phases Stay, SAFE, T, I, R, A, P, AP, PIP, 1, 2, 3,
-  truncated by op budget), `MODE_MCTS` (UCB1 term small vs. scores → effectively greedy), `MODE_BEAM`.
+  truncated by op budget). MCTS, BeamSearch and Hybrid were removed 2026-11-29 (recoverable from git history).
   `ActionKnapsack` = DP TP allocation; `ComboBuilder` gates additions on cumulative score (`Combo.add`).
-  `BulbGreedy`, `Hybrid` exist but aren't selectable.
+  `BulbGreedy` runs bulb turns.
 - Scoring (`HiddenKnowledges/`, private repo; the public repo has neutral placeholders):
   `ScoringConfig` (tunable constants) → `EntityCoefs` (`baseCoefs[type][stat]`) → `ScoringModifiers` (pure
   functions) → `Scoring` (façade: `refresh()`, `getDynamicCoef()`, `getEffectiveDuration()`).
