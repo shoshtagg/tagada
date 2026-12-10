@@ -15,7 +15,7 @@
 class Brain {
 	// Stop searching well short of the ceiling. Everything after this point
 	// still has to move and fire, and blowing the budget forfeits the turn.
-	static real SAFETY = 0.70
+	static real SAFETY = 0.80
 
 	static integer ROUNDS = 12       // hard stop; 10 TP cannot buy more
 	static integer TRIES = 8         // alternatives to try per round

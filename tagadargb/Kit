@@ -29,6 +29,9 @@ class Spec {
 	// can ever land on an enemy is never worth aiming at one.
 	boolean canHarm = false
 	boolean canMend = false
+	// Carries EFFECT_TELEPORT: the caster lands on the aimed cell, so it is
+	// scored as a move shot (Plan.moveShots), never as a stat delta.
+	boolean canMove = false
 
 	constructor(integer id, boolean isGun) {
 		this.id = id
@@ -63,6 +66,8 @@ class Spec {
 			integer targets = row[4] as integer
 			boolean onFoes = (targets & EFFECT_TARGET_ENEMIES) != 0
 			boolean onUs = (targets & (EFFECT_TARGET_CASTER | EFFECT_TARGET_ALLIES)) != 0
+
+			if (type == EFFECT_TELEPORT) this.canMove = true
 
 			if (Kit.hurts(type)) {
 				if (onFoes) this.canHarm = true

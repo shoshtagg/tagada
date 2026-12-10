@@ -60,6 +60,11 @@ class Sim {
 	static integer S_TP = 10
 	static integer S_MP = 11
 	static integer S_POWER = 12
+	// Remaining damage-over-time ticks (poison, aftereffect) and remaining
+	// periodic healing, in hit points. A positive delta means the effect was
+	// cleansed or weakened — antidote and debuff write here.
+	static integer S_POISON = 13
+	static integer S_REGEN = 14
 	static integer S_NONE = -1
 
 	// How many more hits an absolute shield is expected to blunt, and how many
@@ -107,8 +112,12 @@ class Sim {
 
 	// What an entity's damage output counts for while it has nothing in reach.
 	// Not zero: it will close eventually, and a buff is not worthless, just
-	// premature.
+	// premature. BUFF_ENGAGE is the floor applied to POSITIVE stat deltas: a
+	// Motivation or a Protein cast during the approach pays off at contact,
+	// a few turns away, so it must not be priced as if the buff expired
+	// before the enemy ever arrived.
 	static real IDLE = 0.15
+	static real BUFF_ENGAGE = 0.5
 
 	static Delta EMPTY = new Delta()
 	static real _base = 0.0
@@ -132,7 +141,14 @@ class Sim {
 		real power = 1 + (e.power + d.get(e.id, Sim.S_POWER)) / 100.0
 		// Criticals roll on agility/1000 and multiply by 1.3.
 		real crit = 1 + 0.3 * (e.agi + d.get(e.id, Sim.S_AGI)) / 1000.0
-		return tp * raw * power * crit * e.engagement
+		real engage = e.engagement
+		if (engage < Sim.BUFF_ENGAGE
+			&& d.get(e.id, Sim.S_TP) + d.get(e.id, Sim.S_MP) + d.get(e.id, Sim.S_STR)
+				+ d.get(e.id, Sim.S_MAG) + d.get(e.id, Sim.S_SCI) + d.get(e.id, Sim.S_AGI)
+				+ d.get(e.id, Sim.S_WIS) + d.get(e.id, Sim.S_RES) + d.get(e.id, Sim.S_POWER) > 0) {
+			engage = Sim.BUFF_ENGAGE
+		}
+		return tp * raw * power * crit * engage
 	}
 
 	// What this entity can still do for its own survival in a turn.
@@ -146,7 +162,16 @@ class Sim {
 
 	// Effective hit points, plus the survivability its own stats still buy.
 	static real defence(Ent e, Delta d) {
-		real life = e.life + d.get(e.id, Sim.S_LIFE)
+		// Poison and aftereffect tick through the shields and cannot be healed
+		// retroactively, so they come off the life pool directly; periodic
+		// healing still to land goes back on. Cleansed amounts arrive through
+		// S_POISON / S_REGEN deltas (antidote, liberation).
+		real dot = e.poisLeft - d.get(e.id, Sim.S_POISON)
+		if (dot < 0) dot = 0
+		real regen = e.regenLeft - d.get(e.id, Sim.S_REGEN)
+		if (regen < 0) regen = 0
+
+		real life = e.life + d.get(e.id, Sim.S_LIFE) - dot + regen
 		if (life <= 0) return 0.0
 
 		real ceiling = e.maxLife + d.get(e.id, Sim.S_MAXLIFE)
@@ -253,6 +278,32 @@ class Sim {
 		// expectation, so the average of the declared range is exactly right.
 		real avg = ((row[1] as real) + (row[2] as real)) / 2.0
 		integer turns = row[3] as integer
+
+		// Effect classes that move no stat and carry no magnitude still have
+		// to be priced: they rewrite the target's active effects instead.
+		// Debuff/TotalDebuff shave a percentage off every effect value;
+		// antidote clears the poison pool; remove_shackles lifts the stat
+		// penalties; teleport moves the caster and is scored as a move shot
+		// in Plan, not as a stat delta; kill needs no magnitude either.
+		if (type == EFFECT_DEBUFF || type == EFFECT_TOTAL_DEBUFF) {
+			Sim.dispel(d, hit, avg / 100.0 * aoe, type == EFFECT_TOTAL_DEBUFF, false)
+			return;
+		}
+		if (type == EFFECT_ANTIDOTE) {
+			d.add(hit.id, Sim.S_POISON, hit.poisLeft)
+			return;
+		}
+		if (type == EFFECT_REMOVE_SHACKLES) {
+			Sim.dispel(d, hit, 1.0 * aoe, true, true)
+			return;
+		}
+		if (type == EFFECT_TELEPORT || type == EFFECT_INVERT) {
+			return;
+		}
+		if (type == EFFECT_KILL) {
+			d.add(hit.id, Sim.S_LIFE, -(hit.life + d.get(hit.id, Sim.S_LIFE)))
+			return;
+		}
 		if (avg == 0) return;
 
 		// Damage is the one family that has to run through the shields, so it
@@ -274,10 +325,6 @@ class Sim {
 			// them we will actually collect rather than by a flat discount.
 			Sim.wound(d, hit, avg * State.magMul * aoe
 				* Sim.durationWorth(max(1, Sim.liveTurns(turns, hit))), false)
-			return;
-		}
-		if (type == EFFECT_KILL) {
-			d.add(hit.id, Sim.S_LIFE, -(hit.life + d.get(hit.id, Sim.S_LIFE)))
 			return;
 		}
 
@@ -327,6 +374,64 @@ class Sim {
 		real left = hit.life + d.get(hit.id, Sim.S_LIFE)
 		if (dealt > left) dealt = left
 		d.add(hit.id, Sim.S_LIFE, -dealt)
+	}
+
+	/*
+	 * Price a percentage shave of the target's active effects — what
+	 * EFFECT_DEBUFF does for real (Libération: 40 %), and what
+	 * EFFECT_REMOVE_SHACKLES does at 100 % restricted to the shackle family.
+	 *
+	 * Every lasting effect stores its current magnitude in `value`, positive
+	 * whatever its sign on the target: buffs and shields help the holder,
+	 * shackles, vulnerabilities and poison hurt it. Shaving `pct` of a buff
+	 * subtracts from the holder's stats; shaving a penalty gives them back.
+	 * The sign is therefore decided by the effect family, not by the value.
+	 */
+	static void dispel(Delta d, Ent hit, real pct, boolean total, boolean shacklesOnly) {
+		if (pct <= 0) return;
+		for (var row in hit.fxNow) {
+			integer t = row[0] as integer
+			real val = row[1] as real
+			if (val <= 0) continue
+			integer left = row[3] as integer
+			integer mods = count(row) > 7 ? (row[7] as integer) : 0
+			// MODIFIER_IRREDUCTIBLE = 16: a plain debuff cannot touch it.
+			if (!total && (mods & 16) != 0) continue
+			if (shacklesOnly && !Sim.isShackle(t)) continue
+
+			real amt = pct * val
+			if (t == 13 || t == 25) {
+				// Poison / aftereffect: `value` is the per-tick damage, so the
+				// remaining pool is value * turns. Shaving it cleanses HP that
+				// defence() was already subtracting.
+				d.add(hit.id, Sim.S_POISON, amt * max(1, left))
+				continue;
+			}
+			if ((t == EFFECT_HEAL || t == EFFECT_RAW_HEAL) && left > 0) {
+				// Periodic healing is a buff on the holder: removing a share
+				// of it hurts them.
+				d.add(hit.id, Sim.S_REGEN, amt * left)
+				continue;
+			}
+
+			integer slot = Sim.slotOf(t)
+			if (slot == Sim.S_NONE) continue;
+			real w = Sim.durationWorth(max(1, left)) / Sim.UNIT
+			if (Sim.drains(t)) {
+				// Lifting a penalty raises the holder's stat.
+				d.add(hit.id, slot, amt * w)
+			} else {
+				// Shaving a buff lowers it.
+				d.add(hit.id, slot, -amt * w)
+			}
+		}
+	}
+
+	static boolean isShackle(integer type) {
+		return type == EFFECT_SHACKLE_MP || type == EFFECT_SHACKLE_TP
+			|| type == EFFECT_SHACKLE_STRENGTH || type == EFFECT_SHACKLE_MAGIC
+			|| type == EFFECT_SHACKLE_AGILITY || type == EFFECT_SHACKLE_WISDOM
+			|| type == EFFECT_RAW_SHACKLE_STRENGTH
 	}
 
 	/* ------------------------------------------------------- the effect table */

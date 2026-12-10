@@ -40,6 +40,9 @@ class Plan {
 		Array<Shot> shots = []
 		for (Spec spec in Kit.all) {
 			if (!spec.ready()) continue
+			// Teleport chips move the caster, not a stat: they are priced as
+			// move shots below, never as damage/heal aimed at an entity.
+			if (spec.canMove) continue
 			integer cost = spec.realCost(State.held)
 			if (cost > State.tp) continue
 
@@ -73,7 +76,112 @@ class Plan {
 				}
 			}
 		}
+		for (Shot m in Plan.moveShots()) push(shots, m)
 		return shots
+	}
+
+	/*
+	 * Teleport chips don't fit the stat-delta model: EFFECT_TELEPORT lands
+	 * the CASTER on the aimed cell, so the honest price is the board change
+	 * a different standing position buys. Three terms, all already in the
+	 * codebase's currencies:
+	 *
+	 *   - S_MP delta  : Manhattan distance saved toward the nearest foe —
+	 *     the same proxy output() uses to price movement stats.
+	 *   - S_LIFE delta: raw incoming damage avoided (Field.incoming), the
+	 *     kiting term. Clamped so a teleport never scores as a heal.
+	 *   - firepower   : Field.power difference converted to ratio units —
+	 *     this is what makes a teleport that opens a firing lane worth its
+	 *     TP even when it neither closes nor escapes.
+	 *
+	 * Candidates are pre-ranked by a cheap Manhattan+lane test and only the
+	 * best few pay for power()/peril() — teleport reach is much larger than
+	 * MP, so an exhaustive score would not fit the budget.
+	 */
+	static integer MOVE_CANDIDATES = 24
+
+	static Array<Shot> moveShots() {
+		Array<Shot> out = []
+
+		real pw0 = Field.power(State.cell)
+		real inc0 = Field.incoming(State.cell)
+		real theirs = 0.0
+		for (Ent f in State.foes) theirs += f.maxLife
+		if (theirs < 1.0) theirs = 1.0
+
+		for (Spec spec in Kit.all) {
+			if (!spec.canMove || !spec.ready()) continue
+			integer cost = spec.realCost(State.held)
+			if (cost > State.tp) continue
+
+			Board.walk(State.cell, spec.maxRange, State.blocked)
+
+			// Flat [quick, cell] pool; the K best quick cells are then scored
+			// for real. quick = distance improvement to the nearest foe.
+			Array<integer> pool = []
+			for (integer c in Board.order) {
+				if (c == State.cell) continue
+				if (State.at[c] != null) continue
+				integer d = Board.dist(State.cell, c)
+				if (d < spec.minRange || d > spec.maxRange) continue
+				if (!Board.aimable(spec.launch, State.cell, c)) continue
+				if (spec.needSight && !(lineOfSight(State.cell, c) ?? false)) continue
+
+				integer near = 99
+				integer nearCur = 99
+				for (Ent f in State.foes) {
+					integer dd = Board.dist(c, f.cell)
+					if (dd < near) near = dd
+					integer dc = Board.dist(State.cell, f.cell)
+					if (dc < nearCur) nearCur = dc
+				}
+				integer q = nearCur - near
+				push(pool, q)
+				push(pool, c)
+			}
+
+			for (integer k = 0; k < Plan.MOVE_CANDIDATES; k++) {
+				integer bi = -1
+				integer bq = -1000000
+				for (integer i = 0; i < count(pool); i += 2) {
+					if (pool[i] > bq) {
+						bq = pool[i]
+						bi = i
+					}
+				}
+				if (bi < 0) break
+				integer c = pool[bi + 1]
+				pool[bi] = -1000000
+
+				real pwC = Field.power(c)
+				real incC = Field.incoming(c)
+
+				integer near = 99
+				integer nearCur = 99
+				for (Ent f in State.foes) {
+					integer dd = Board.dist(c, f.cell)
+					if (dd < near) near = dd
+					integer dc = Board.dist(State.cell, f.cell)
+					if (dc < nearCur) nearCur = dc
+				}
+
+				Delta d = new Delta()
+				d.add(State.me, Sim.S_MP, max(0, nearCur - near))
+				real drop = inc0 - incC
+				if (drop > State.life * 0.6) drop = State.life * 0.6
+				if (drop < -(State.life * 0.9)) drop = -(State.life * 0.9)
+				d.add(State.me, Sim.S_LIFE, drop)
+
+				real score = Sim.gain(d)
+				// Extra damage potential next turn, in ratio units: the
+				// same arithmetic gain() applies when a delta raises the
+				// foes' incoming pressure.
+				score += Sim._base * (pwC - pw0) * Sim.HORIZON / theirs
+				if (score <= 0) continue
+				push(out, new Shot(spec, c, score, cost))
+			}
+		}
+		return out
 	}
 
 	/*

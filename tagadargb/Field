@@ -154,6 +154,7 @@ class Field {
 
 		Field._stand = [:]
 		Field._peril = [:]
+		Field._perilRaw = [:]
 		for (Ent foe in State.foes) {
 			Field._stand[foe.id] = Board.reach(foe.cell, foe.move, State.blocked)
 		}
@@ -168,6 +169,7 @@ class Field {
 	 * means. Cached per turn for the same reason survey() is.
 	 */
 	static Map<integer, real> _peril = [:]
+	static Map<integer, real> _perilRaw = [:]
 
 	static real peril(integer cell) {
 		real? seen = Field._peril[cell]
@@ -196,7 +198,19 @@ class Field {
 		}
 
 		Field._peril[cell] = cost
+		Field._perilRaw[cell] = incoming
 		return cost
+	}
+
+	/*
+	 * The unweighted version of peril(): raw hit points that could land on
+	 * `cell`, before risk and lethality multipliers. Move shots price a
+	 * change of position in life points, not in the risk currency score()
+	 * uses, so they read this one.
+	 */
+	static real incoming(integer cell) {
+		Field.peril(cell)
+		return Field._perilRaw[cell] ?? 0.0
 	}
 
 	static real score(integer cell, real pw) {
