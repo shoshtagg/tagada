@@ -30,6 +30,11 @@ class Spec {
 	boolean canHarm = false
 	boolean canMend = false
 
+	// Summon chips (puny_bulb and friends) do not fire: they call a bulb
+	// into the field, which needs summon() and its own AI to be worth the
+	// TP. useChipOnCell would spawn an idiot that never acts.
+	boolean isSummon = false
+
 	constructor(integer id, boolean isGun) {
 		this.id = id
 		this.isGun = isGun
@@ -60,6 +65,7 @@ class Spec {
 
 		for (var row in this.fx) {
 			integer type = row[0] as integer
+			if (type == EFFECT_SUMMON) this.isSummon = true
 			integer targets = row[4] as integer
 			boolean onFoes = (targets & EFFECT_TARGET_ENEMIES) != 0
 			boolean onUs = (targets & (EFFECT_TARGET_CASTER | EFFECT_TARGET_ALLIES)) != 0

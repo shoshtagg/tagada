@@ -1,0 +1,135 @@
+/*
+ * Summons.
+ *
+ * A summon chip fired through useChipOnCell spawns its bulb with a NULL AI:
+ * the engine logs BULB_WITHOUT_AI and the creature stands there doing
+ * nothing until it dies — pure waste of the chip's TP. The only way to get
+ * a bulb that acts is summon(), which takes a function the engine replays
+ * on the bulb's own turn, with every entity getter pointed at the bulb.
+ *
+ * rgbBulb() is deliberately tiny: the bulb's operation count is charged to
+ * OUR turn budget, so it does one cheap useful thing — patch up whoever on
+ * the team is hurt worst — and nothing else.
+ */
+function rgbBulb() {
+	integer heal = -1
+	integer hit = -1
+	integer hitPow = 0
+	Array<integer>? chips = getChips()
+	if (chips != null) {
+		for (integer c in chips) {
+			Array<Array<integer|real>>? fx = getChipEffects(c)
+			if (fx == null) continue
+			for (var row in fx) {
+				integer t = row[0] as integer
+				if (t == EFFECT_HEAL && heal < 0) heal = c
+				if ((t == EFFECT_DAMAGE || t == EFFECT_LIFE_DAMAGE)
+					&& (row[1] as integer) > hitPow) {
+					hitPow = row[1] as integer
+					hit = c
+				}
+			}
+		}
+	}
+	// First job: patch up whoever on the team is hurt worst.
+	if (heal >= 0) {
+		integer best = -1
+		real worst = 0.6
+		Array<integer>? allies = getAliveAllies()
+		if (allies != null) {
+			for (integer a in allies) {
+				real r = ((getLife(a) ?? 0) as real) / max(1.0, (getTotalLife(a) ?? 1) as real)
+				if (r < worst) {
+					worst = r
+					best = a
+				}
+			}
+		}
+		if (best >= 0) {
+			integer? bc = getCell(best)
+			if (bc != null && (canUseChipOnCell(heal, bc) ?? false)) {
+				useChipOnCell(heal, bc)
+			}
+		}
+	}
+
+	// Second job: shoot the closest enemy with the hardest chip we have,
+	// then close on them — a bulb that never walks is just a HP piñata.
+	integer? mine = getCell()
+	integer bestCell = -1
+	integer bestD = 999
+	Array<integer>? foes = getAliveEnemies()
+	if (mine != null && foes != null) {
+		for (integer e in foes) {
+			integer? ec = getCell(e)
+			if (ec == null) continue
+			integer d = getCellDistance(mine, ec)
+			if (d < bestD) {
+				bestD = d
+				bestCell = ec
+			}
+		}
+	}
+	if (bestCell >= 0) {
+		if (hit >= 0 && (canUseChipOnCell(hit, bestCell) ?? false)) {
+			useChipOnCell(hit, bestCell)
+		} else {
+			moveTowardCell(bestCell, getMP() ?? 0)
+		}
+	}
+}
+
+class Bulbs {
+	// Last turn we already tried to summon on; the decision is once per turn.
+	static integer _turn = -1
+
+	/*
+	 * Called once per turn from Brain, after the board is surveyed. Does
+	 * nothing unless every condition is met: a summon chip is off cooldown,
+	 * we can afford its TP without gutting this turn's damage, and no summon
+	 * of ours is still standing.
+	 */
+	static void maybe() {
+		integer t = getTurn() ?? 0
+		if (t == Bulbs._turn) return;
+		Bulbs._turn = t
+
+		Spec? spec = null
+		for (Spec s in Kit.all) {
+			if (!s.isGun && s.isSummon) {
+				spec = s
+				break
+			}
+		}
+		if (spec == null || !spec.ready()) return;
+		if (State.tp < spec.cost + 4) return;
+
+		for (Ent friend in State.friends) {
+			if (friend.summoned) return;
+		}
+
+		// Cheapest safe cell in range: the bulb should not land in the open
+		// in front of the enemy's guns.
+		integer best = -1
+		real bestPeril = 0.0
+		for (integer c = 0; c < Board.CELLS; c++) {
+			if (Board.solid[c]) continue
+			integer d = Board.dist(State.cell, c)
+			if (d < spec.minRange || d > spec.maxRange) continue
+			if (State.at[c] != null) continue
+			real p = Field.peril(c)
+			if (best < 0 || p < bestPeril) {
+				best = c
+				bestPeril = p
+			}
+		}
+		if (best < 0) return;
+
+		if ((summon(spec.id, best, rgbBulb) ?? 0) > 0) {
+			// The summon charged its TP and occupies a cell; keep the turn's
+			// snapshot honest so Plan does not overspend what is left.
+			State.tp = getTP() ?? State.tp
+			State.blocked[best] = true
+		}
+	}
+}

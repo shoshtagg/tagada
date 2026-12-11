@@ -37,6 +37,7 @@ class Brain {
 			// the firing step runs long before repositioning does.
 			Field.gauge()
 			Field.survey()
+			if (round == 0) Bulbs.maybe()
 
 			Array<Shot> shots = Plan.generate()
 			if (count(shots) == 0) break

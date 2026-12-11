@@ -39,7 +39,7 @@ class Plan {
 	static Array<Shot> generate() {
 		Array<Shot> shots = []
 		for (Spec spec in Kit.all) {
-			if (!spec.ready()) continue
+			if (spec.isSummon || !spec.ready()) continue
 			integer cost = spec.realCost(State.held)
 			if (cost > State.tp) continue
 
