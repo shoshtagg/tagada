@@ -29,9 +29,6 @@ class Spec {
 	// can ever land on an enemy is never worth aiming at one.
 	boolean canHarm = false
 	boolean canMend = false
-	// Carries EFFECT_TELEPORT: the caster lands on the aimed cell, so it is
-	// scored as a move shot (Plan.moveShots), never as a stat delta.
-	boolean canMove = false
 
 	constructor(integer id, boolean isGun) {
 		this.id = id
@@ -66,8 +63,6 @@ class Spec {
 			integer targets = row[4] as integer
 			boolean onFoes = (targets & EFFECT_TARGET_ENEMIES) != 0
 			boolean onUs = (targets & (EFFECT_TARGET_CASTER | EFFECT_TARGET_ALLIES)) != 0
-
-			if (type == EFFECT_TELEPORT) this.canMove = true
 
 			if (Kit.hurts(type)) {
 				if (onFoes) this.canHarm = true
@@ -277,8 +272,15 @@ class Kit {
 	 * matter here are fixed for the fight, so this is built once per entity.
 	 */
 	static Map<integer, Array<Shell>> _arsenal = [:]
+	static integer _arsenalV = -1
 
 	static Array<Shell> arsenalOf(integer id) {
+		// Stats move during the fight (our buffs, their shackles), so the
+		// arsenal is only valid for the snapshot it was priced on.
+		if (Kit._arsenalV != State.version) {
+			Kit._arsenal = [:]
+			Kit._arsenalV = State.version
+		}
 		Array<Shell>? cached = Kit._arsenal[id]
 		if (cached != null) return cached
 
@@ -286,21 +288,23 @@ class Kit {
 		real str = (1 + max(0, getStrength(id) ?? 0) / 100.0) * power
 		real mag = (1 + max(0, getMagic(id) ?? 0) / 100.0) * power
 		real sci = (1 + max(0, getScience(id) ?? 0) / 100.0) * power
+		real sciBuff = 1 + (getScience(id) ?? 0) / 100.0
+		real crit = 1 + 0.3 * (getAgility(id) ?? 0) / 1000.0
 
 		Array<Shell> out = []
 		Array<integer>? weapons = getWeapons(id)
 		if (weapons != null) {
-			for (integer w in weapons) Kit._arm(out, w, true, str, mag, sci)
+			for (integer w in weapons) Kit._arm(out, w, true, str, mag, sci, sciBuff, crit)
 		}
 		Array<integer>? chips = getChips(id)
 		if (chips != null) {
-			for (integer c in chips) Kit._arm(out, c, false, str, mag, sci)
+			for (integer c in chips) Kit._arm(out, c, false, str, mag, sci, sciBuff, crit)
 		}
 		Kit._arsenal[id] = out
 		return out
 	}
 
-	static void _arm(Array<Shell> out, integer item, boolean isGun, real str, real mag, real sci) {
+	static void _arm(Array<Shell> out, integer item, boolean isGun, real str, real mag, real sci, real sciBuff, real crit) {
 		Array<Array<integer|real>>? fx = isGun ? getWeaponEffects(item) : getChipEffects(item)
 		if (fx == null) return;
 
@@ -313,10 +317,14 @@ class Kit {
 				dmg += avg * str
 			} else if (type == EFFECT_POISON) {
 				dmg += avg * mag * Sim.durationWorth(max(1, row[3] as integer))
-			} else if (type == EFFECT_NOVA_DAMAGE || type == EFFECT_AFTEREFFECT) {
+			} else if (type == EFFECT_NOVA_DAMAGE) {
 				dmg += avg * sci
+			} else if (type == EFFECT_AFTEREFFECT) {
+				// Periodic and science-only: no power factor, hits every turn.
+				dmg += avg * sciBuff * (1 + Sim.durationWorth(max(1, row[3] as integer)))
 			}
 		}
+		dmg *= crit
 		if (dmg <= 0) return;
 
 		integer cost = isGun ? (getWeaponCost(item) ?? 0) : (getChipCost(item) ?? 0)
@@ -366,16 +374,15 @@ class Kit {
 	 * be done TO us, assuming the worst is the safe direction to be wrong in.
 	 */
 	static Map<integer, real> _burst = [:]
-	static integer _burstTurn = -1
+	static integer _burstV = -1
 
 	static real burstAt(integer id, integer d) {
-		// Cached per turn rather than per fight: cooldowns tick, so what an
-		// entity can bring to bear is not a constant of the fight the way its
-		// kit is.
-		integer turn = getTurn() ?? 0
-		if (Kit._burstTurn != turn) {
+		// Cached per snapshot rather than per fight: cooldowns tick AND our
+		// debuffs move the stats the burst is priced from, so anything older
+		// than the last State.refresh is a different fighter.
+		if (Kit._burstV != State.version) {
 			Kit._burst = [:]
-			Kit._burstTurn = turn
+			Kit._burstV = State.version
 		}
 
 		if (d < 0) d = 0

@@ -8,13 +8,16 @@ import java.io.PrintStream;
 import java.io.PrintWriter;
 import java.io.StringWriter;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 
 import com.leekwars.generator.Generator;
 import com.leekwars.generator.Log;
 import com.leekwars.generator.outcome.Outcome;
 import com.leekwars.generator.scenario.EntityInfo;
 import com.leekwars.generator.scenario.Scenario;
-import com.leekwars.generator.test.LocalDbRegisterManager;
+import com.leekwars.generator.leek.RegisterManager;
 import com.leekwars.generator.test.LocalTrophyManager;
 import com.leekwars.generator.util.Json;
 import com.leekwars.generator.util.Util;
@@ -75,7 +78,8 @@ public class BatchMain {
 				if (scenario == null) {
 					out = "{\"error\":\"Failed to parse scenario\"}";
 				} else {
-					Outcome outcome = generator.runScenario(scenario, null, new LocalDbRegisterManager(), new LocalTrophyManager());
+					rebaseAIs(scenario, file);
+					Outcome outcome = generator.runScenario(scenario, null, new MemoryRegisters(), new LocalTrophyManager());
 					out = outcome.toJson().toString();
 				}
 			} catch (Throwable t) {
@@ -122,6 +126,52 @@ public class BatchMain {
 		}
 	}
 
+	/**
+	 * Rebases every entity AI onto the real common root of the AI files,
+	 * like Main.runScenario() does for the one-shot entry point.
+	 *
+	 * NativeFileSystem.resolveSafe() rejects any path whose canonical target
+	 * escapes the filesystem root, and the batch root is the generator
+	 * directory — every AI tree here is a symlink to a directory outside it
+	 * (tagadalive/, tagadargb/, …), so "tagadargb/main" used to resolve but
+	 * now comes back unfound and the fight logs "Invalid AI" for every
+	 * entity. Resolving to real paths first and rooting the filesystem at
+	 * their common ancestor keeps the check satisfied for any mix of trees.
+	 */
+	static void rebaseAIs(Scenario scenario, File file) throws IOException {
+		java.util.List<EntityInfo> infos = new java.util.ArrayList<>();
+		java.util.List<Path> realPaths = new java.util.ArrayList<>();
+		Path scenarioDir = file.getParentFile().toPath().toAbsolutePath().normalize();
+		for (List<EntityInfo> team : scenario.entities) {
+			for (EntityInfo e : team) {
+				String ai = e.ai_path != null ? e.ai_path : e.ai;
+				if (ai == null) continue;
+				Path p = Paths.get(ai);
+				if (!p.isAbsolute()) {
+					Path fromCwd = p.toAbsolutePath().normalize();
+					p = Files.exists(fromCwd) ? fromCwd : scenarioDir.resolve(p).normalize();
+				}
+				realPaths.add(p.toRealPath());
+				infos.add(e);
+			}
+		}
+		if (infos.isEmpty()) return;
+
+		Path root = realPaths.get(0).getParent();
+		for (Path p : realPaths) {
+			while (root != null && !p.startsWith(root)) root = root.getParent();
+		}
+		if (root == null) return;
+
+		LeekScript.setFileSystem(new NativeFileSystem(root.toString(), 0));
+		for (int i = 0; i < infos.size(); i++) {
+			String rel = NativeFileSystem.relativePath(root, realPaths.get(i));
+			EntityInfo e = infos.get(i);
+			if (e.ai_path != null) e.ai_path = rel;
+			else e.ai = rel;
+		}
+	}
+
 	/** JSON string literal, escaping quotes, backslashes and control characters. */
 	static String quote(String s) {
 		StringBuilder sb = new StringBuilder(s.length() + 16).append('"');
@@ -139,5 +189,20 @@ public class BatchMain {
 			}
 		}
 		return sb.append('"').toString();
+	}
+
+	/** In-memory registers: empty at start, forgotten at the end of the worker. */
+	static final class MemoryRegisters implements RegisterManager {
+		private final java.util.Map<Integer, String> registers = new java.util.HashMap<>();
+
+		@Override
+		public String getRegisters(int leek) {
+			return registers.get(leek);
+		}
+
+		@Override
+		public void saveRegisters(int leek, String values, boolean isNew) {
+			registers.put(leek, values);
+		}
 	}
 }

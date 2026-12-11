@@ -42,6 +42,20 @@ class Delta {
 		}
 		row[stat] = (row[stat] ?? 0.0) + v
 	}
+
+	// Overwrite rather than accumulate. Buffs that do not carry the engine's
+	// stackable bit replace the previous cast, so pricing two shields as the
+	// sum of both overstates our defence.
+	void set(integer id, integer stat, real v) {
+		Map<integer, real>? row = this.by[id]
+		if (row == null) {
+			Map<integer, real> fresh = [:]
+			fresh[stat] = v
+			this.by[id] = fresh
+			return;
+		}
+		row[stat] = v
+	}
 }
 
 class Sim {
@@ -60,17 +74,12 @@ class Sim {
 	static integer S_TP = 10
 	static integer S_MP = 11
 	static integer S_POWER = 12
-	// Remaining damage-over-time ticks (poison, aftereffect) and remaining
-	// periodic healing, in hit points. A positive delta means the effect was
-	// cleansed or weakened — antidote and debuff write here.
-	static integer S_POISON = 13
-	static integer S_REGEN = 14
 	static integer S_NONE = -1
 
 	// How many more hits an absolute shield is expected to blunt, and how many
 	// turns a buff or a shackle is worth planning around.
 	static real HITS = 2.0
-	static real HORIZON = 2.5
+	static real HORIZON = 4.0
 
 	/*
 	 * How long an effect is actually worth something. Ported from tagadalive's
@@ -112,18 +121,52 @@ class Sim {
 
 	// What an entity's damage output counts for while it has nothing in reach.
 	// Not zero: it will close eventually, and a buff is not worthless, just
-	// premature. BUFF_ENGAGE is the floor applied to POSITIVE stat deltas: a
-	// Motivation or a Protein cast during the approach pays off at contact,
-	// a few turns away, so it must not be priced as if the buff expired
-	// before the enemy ever arrived.
+	// premature.
 	static real IDLE = 0.15
-	static real BUFF_ENGAGE = 0.5
 
 	static Delta EMPTY = new Delta()
 	static real _base = 0.0
+	static real _horizon = 4.0
 
+	/*
+	 * How much fight is actually left. A buff priced over four turns is a
+	 * steal when the poison already ticking ends the fight in two — the
+	 * shots it replaced were the only thing that could have won it. The
+	 * horizon is capped by whichever side's effective pool falls first:
+	 * committed dot is already subtracted, so what remains is the race.
+	 */
 	static void rebase() {
 		Sim._base = Sim.ratio(Sim.EMPTY)
+
+		real ourPool = 0.0
+		real theirPool = 0.0
+		real ourDps = 0.0
+		real theirDps = 0.0
+		for (Ent e in State.friends) {
+			real ehp = e.life - e.dot
+			if (ehp > 0) {
+				ourPool += ehp
+				ourDps += Sim.output(e, Sim.EMPTY)
+			}
+		}
+		for (Ent e in State.foes) {
+			real ehp = e.life - e.dot
+			if (ehp > 0) {
+				theirPool += ehp
+				theirDps += Sim.output(e, Sim.EMPTY)
+			}
+		}
+		real turns = Sim.HORIZON
+		if (ourPool > 0 && theirDps > 0) {
+			real t = ourPool / theirDps
+			if (t < turns) turns = t
+		}
+		if (theirPool > 0 && ourDps > 0) {
+			real t = theirPool / ourDps
+			if (t < turns) turns = t
+		}
+		if (turns < 1.0) turns = 1.0
+		Sim._horizon = turns
 	}
 
 	/* ---------------------------------------------------------------- pricing */
@@ -141,14 +184,7 @@ class Sim {
 		real power = 1 + (e.power + d.get(e.id, Sim.S_POWER)) / 100.0
 		// Criticals roll on agility/1000 and multiply by 1.3.
 		real crit = 1 + 0.3 * (e.agi + d.get(e.id, Sim.S_AGI)) / 1000.0
-		real engage = e.engagement
-		if (engage < Sim.BUFF_ENGAGE
-			&& d.get(e.id, Sim.S_TP) + d.get(e.id, Sim.S_MP) + d.get(e.id, Sim.S_STR)
-				+ d.get(e.id, Sim.S_MAG) + d.get(e.id, Sim.S_SCI) + d.get(e.id, Sim.S_AGI)
-				+ d.get(e.id, Sim.S_WIS) + d.get(e.id, Sim.S_RES) + d.get(e.id, Sim.S_POWER) > 0) {
-			engage = Sim.BUFF_ENGAGE
-		}
-		return tp * raw * power * crit * engage
+		return tp * raw * power * crit * e.engagement
 	}
 
 	// What this entity can still do for its own survival in a turn.
@@ -162,16 +198,7 @@ class Sim {
 
 	// Effective hit points, plus the survivability its own stats still buy.
 	static real defence(Ent e, Delta d) {
-		// Poison and aftereffect tick through the shields and cannot be healed
-		// retroactively, so they come off the life pool directly; periodic
-		// healing still to land goes back on. Cleansed amounts arrive through
-		// S_POISON / S_REGEN deltas (antidote, liberation).
-		real dot = e.poisLeft - d.get(e.id, Sim.S_POISON)
-		if (dot < 0) dot = 0
-		real regen = e.regenLeft - d.get(e.id, Sim.S_REGEN)
-		if (regen < 0) regen = 0
-
-		real life = e.life + d.get(e.id, Sim.S_LIFE) - dot + regen
+		real life = e.life + d.get(e.id, Sim.S_LIFE) - e.dot
 		if (life <= 0) return 0.0
 
 		real ceiling = e.maxLife + d.get(e.id, Sim.S_MAXLIFE)
@@ -186,7 +213,7 @@ class Sim {
 		real flat = e.absShield + d.get(e.id, Sim.S_ABS)
 
 		real total = life * 100.0 / (100.0 - rel) + flat * Sim.HITS
-		total += (Sim.support(e, d) - Sim.support(e, Sim.EMPTY)) * Sim.HORIZON
+		total += (Sim.support(e, d) - Sim.support(e, Sim.EMPTY)) * Sim._horizon
 		return total
 	}
 
@@ -195,10 +222,10 @@ class Sim {
 	static real pressure(Array<Ent> side, Delta d) {
 		real extra = 0.0
 		for (Ent e in side) {
-			if (e.life + d.get(e.id, Sim.S_LIFE) <= 0) continue
+			if (e.life + d.get(e.id, Sim.S_LIFE) - e.dot <= 0) continue
 			extra += Sim.output(e, d) - Sim.output(e, Sim.EMPTY)
 		}
-		return extra * Sim.HORIZON
+		return extra * Sim._horizon
 	}
 
 	static real ratio(Delta d) {
@@ -234,7 +261,9 @@ class Sim {
 			Ent? victim = State.at[cell]
 			if (victim == null) continue
 			Ent hit = victim
-			if (hit.life + d.get(hit.id, Sim.S_LIFE) <= 0) continue
+			// Already dead or dead to the poison already ticking: shooting it
+			// again buys nothing the ratio can see.
+			if (hit.life + d.get(hit.id, Sim.S_LIFE) - hit.dot <= 0) continue
 
 			// Area falloff is 20% per cell of Manhattan distance from the
 			// impact point, and it applies to every effect, not just damage.
@@ -257,12 +286,13 @@ class Sim {
 	 * effect to be allowed to land on that class of entity.
 	 */
 	static boolean reaches(integer targets, Ent hit) {
-		if (hit.id == State.me) {
-			if ((targets & EFFECT_TARGET_CASTER) == 0) return false
-		} else if (hit.hostile) {
+		if (hit.hostile) {
 			if ((targets & EFFECT_TARGET_ENEMIES) == 0) return false
 		} else {
+			// The engine's team test puts the caster on the ally side too: an
+			// effect needs BOTH the allies and caster bits to land on us.
 			if ((targets & EFFECT_TARGET_ALLIES) == 0) return false
+			if (hit.id == State.me && (targets & EFFECT_TARGET_CASTER) == 0) return false
 		}
 		if (hit.summoned) {
 			if ((targets & EFFECT_TARGET_SUMMONS) == 0) return false
@@ -276,55 +306,43 @@ class Sim {
 		integer type = row[0] as integer
 		// The engine rolls one jet in [0,1] for the whole cast; we score the
 		// expectation, so the average of the declared range is exactly right.
-		real avg = ((row[1] as real) + (row[2] as real)) / 2.0
+		// A critical hit multiplies every effect of the cast by 1.3, so the
+		// expected factor is 1 + 0.3 * P(crit).
+		real avg = ((row[1] as real) + (row[2] as real)) / 2.0 * State.critExp
 		integer turns = row[3] as integer
-
-		// Effect classes that move no stat and carry no magnitude still have
-		// to be priced: they rewrite the target's active effects instead.
-		// Debuff/TotalDebuff shave a percentage off every effect value;
-		// antidote clears the poison pool; remove_shackles lifts the stat
-		// penalties; teleport moves the caster and is scored as a move shot
-		// in Plan, not as a stat delta; kill needs no magnitude either.
-		if (type == EFFECT_DEBUFF || type == EFFECT_TOTAL_DEBUFF) {
-			Sim.dispel(d, hit, avg / 100.0 * aoe, type == EFFECT_TOTAL_DEBUFF, false)
-			return;
-		}
-		if (type == EFFECT_ANTIDOTE) {
-			d.add(hit.id, Sim.S_POISON, hit.poisLeft)
-			return;
-		}
-		if (type == EFFECT_REMOVE_SHACKLES) {
-			Sim.dispel(d, hit, 1.0 * aoe, true, true)
-			return;
-		}
-		if (type == EFFECT_TELEPORT || type == EFFECT_INVERT) {
-			return;
-		}
-		if (type == EFFECT_KILL) {
-			d.add(hit.id, Sim.S_LIFE, -(hit.life + d.get(hit.id, Sim.S_LIFE)))
-			return;
-		}
 		if (avg == 0) return;
 
 		// Damage is the one family that has to run through the shields, so it
 		// is resolved here rather than as a plain stat delta.
 		if (type == EFFECT_DAMAGE) {
-			Sim.wound(d, hit, avg * State.strMul * aoe, true)
+			real raw = avg * State.strMul * aoe
+			real dealt = Sim.wound(d, hit, raw, true, EROSION_DAMAGE)
+			Sim.sideEffects(d, hit, raw, dealt, true)
 			return;
 		}
 		if (type == EFFECT_LIFE_DAMAGE) {
-			Sim.wound(d, hit, avg / 100.0 * State.life * aoe, true)
+			real raw = avg / 100.0 * State.life * State.powerMul * aoe
+			real dealt = Sim.wound(d, hit, raw, true, EROSION_DAMAGE)
+			Sim.sideEffects(d, hit, raw, dealt, false)
 			return;
 		}
 		if (type == EFFECT_AFTEREFFECT) {
-			Sim.wound(d, hit, avg * State.sciMul * aoe, false)
+			// Periodic like poison: one hit now, then one per turn it lasts.
+			// Science-scaled but NOT through the power multiplier, and never
+			// reduced by shields.
+			real ticks = 1 + Sim.durationWorth(max(1, Sim.liveTurns(turns, hit)))
+			Sim.wound(d, hit, avg * State.sciBuff * aoe * ticks, false, EROSION_DAMAGE)
 			return;
 		}
 		if (type == EFFECT_POISON) {
 			// Poison lands over several turns, so it is priced by how many of
 			// them we will actually collect rather than by a flat discount.
 			Sim.wound(d, hit, avg * State.magMul * aoe
-				* Sim.durationWorth(max(1, Sim.liveTurns(turns, hit))), false)
+				* Sim.durationWorth(max(1, Sim.liveTurns(turns, hit))), false, EROSION_POISON)
+			return;
+		}
+		if (type == EFFECT_KILL) {
+			d.add(hit.id, Sim.S_LIFE, -(hit.life + d.get(hit.id, Sim.S_LIFE)))
 			return;
 		}
 
@@ -333,6 +351,15 @@ class Sim {
 
 		real value = avg * aoe * Sim.scaleOf(type)
 		if (Sim.drains(type)) value = -value
+
+		if (type == EFFECT_NOVA_DAMAGE) {
+			// Nova erodes the ceiling but the engine clamps it at current
+			// life: it can never dig below what the target is still standing on.
+			real floor = hit.life + d.get(hit.id, Sim.S_LIFE)
+			real room = hit.maxLife + d.get(hit.id, Sim.S_MAXLIFE) - floor
+			if (room < 0) room = 0
+			if (-value > room) value = -room
+		}
 
 		if (stat == Sim.S_LIFE) {
 			// Healing cannot overfill.
@@ -355,83 +382,67 @@ class Sim {
 			value = value * Sim.durationWorth(Sim.liveTurns(turns, hit)) / Sim.UNIT
 		}
 
-		d.add(hit.id, stat, value)
+		if (Sim.isBuff(stat) && ((row[5] as integer) & EFFECT_MODIFIER_STACKABLE) == 0) {
+			// Non-stackable buffs replace the previous cast of the same stat.
+			d.set(hit.id, stat, value)
+		} else {
+			d.add(hit.id, stat, value)
+		}
 		if (type == EFFECT_BOOST_MAX_LIFE) d.add(hit.id, Sim.S_LIFE, value)
 	}
 
 	/*
 	 * Raw damage through the shields as they stand in this simulation, then
-	 * clamped to what is left of the target.
+	 * clamped to what is left of the target. Returns what actually landed.
 	 */
-	static void wound(Delta d, Ent hit, real raw, boolean shielded) {
+	static real wound(Delta d, Ent hit, real raw, boolean shielded, real erosion) {
 		real dealt = raw
 		if (shielded) {
 			real pct = hit.relShield + d.get(hit.id, Sim.S_REL)
 			real flat = hit.absShield + d.get(hit.id, Sim.S_ABS)
 			dealt = raw - raw * pct / 100.0 - flat
 		}
-		if (dealt <= 0) return;
+		if (dealt <= 0) return 0.0;
 		real left = hit.life + d.get(hit.id, Sim.S_LIFE)
 		if (dealt > left) dealt = left
 		d.add(hit.id, Sim.S_LIFE, -dealt)
+
+		// Erosion. A share of every point of damage dealt is removed from the
+		// ceiling for the rest of the fight (5%, 10% for poison), so damage is
+		// worth more than its immediate subtraction: a hit now also makes every
+		// later hit cheaper to land. Ignoring it undervalues sustained damage
+		// and overvalues big single hits, which is exactly the trade a
+		// weapon-centric kit keeps facing.
+		if (erosion > 0) {
+			real ceiling = hit.maxLife + d.get(hit.id, Sim.S_MAXLIFE) - dealt * erosion
+			real alive = hit.life + d.get(hit.id, Sim.S_LIFE)
+			if (ceiling < alive) ceiling = alive
+			if (ceiling < 1) ceiling = 1.0
+			d.set(hit.id, Sim.S_MAXLIFE, ceiling - hit.maxLife)
+		}
+		return dealt
 	}
 
 	/*
-	 * Price a percentage shave of the target's active effects — what
-	 * EFFECT_DEBUFF does for real (Libération: 40 %), and what
-	 * EFFECT_REMOVE_SHACKLES does at 100 % restricted to the shackle family.
-	 *
-	 * Every lasting effect stores its current magnitude in `value`, positive
-	 * whatever its sign on the target: buffs and shields help the holder,
-	 * shackles, vulnerabilities and poison hurt it. Shaving `pct` of a buff
-	 * subtracts from the holder's stats; shaving a penalty gives them back.
-	 * The sign is therefore decided by the effect family, not by the value.
+	 * The two riders every direct hit carries in the engine: life steal heals
+	 * the caster wisdom/1000 of what landed, and damage return throws back
+	 * damageReturn/100 of the RAW (pre-shield) hit. Both are priced on us
+	 * because we are always the source here.
 	 */
-	static void dispel(Delta d, Ent hit, real pct, boolean total, boolean shacklesOnly) {
-		if (pct <= 0) return;
-		for (var row in hit.fxNow) {
-			integer t = row[0] as integer
-			real val = row[1] as real
-			if (val <= 0) continue
-			integer left = row[3] as integer
-			integer mods = count(row) > 7 ? (row[7] as integer) : 0
-			// MODIFIER_IRREDUCTIBLE = 16: a plain debuff cannot touch it.
-			if (!total && (mods & 16) != 0) continue
-			if (shacklesOnly && !Sim.isShackle(t)) continue
-
-			real amt = pct * val
-			if (t == 13 || t == 25) {
-				// Poison / aftereffect: `value` is the per-tick damage, so the
-				// remaining pool is value * turns. Shaving it cleanses HP that
-				// defence() was already subtracting.
-				d.add(hit.id, Sim.S_POISON, amt * max(1, left))
-				continue;
-			}
-			if ((t == EFFECT_HEAL || t == EFFECT_RAW_HEAL) && left > 0) {
-				// Periodic healing is a buff on the holder: removing a share
-				// of it hurts them.
-				d.add(hit.id, Sim.S_REGEN, amt * left)
-				continue;
-			}
-
-			integer slot = Sim.slotOf(t)
-			if (slot == Sim.S_NONE) continue;
-			real w = Sim.durationWorth(max(1, left)) / Sim.UNIT
-			if (Sim.drains(t)) {
-				// Lifting a penalty raises the holder's stat.
-				d.add(hit.id, slot, amt * w)
-			} else {
-				// Shaving a buff lowers it.
-				d.add(hit.id, slot, -amt * w)
-			}
+	static void sideEffects(Delta d, Ent hit, real raw, real dealt, boolean steal) {
+		if (hit.id == State.me) return;
+		if (steal && dealt > 0) {
+			d.add(State.me, Sim.S_LIFE, dealt * State.wisRaw / 1000.0)
 		}
+		real reflect = raw * hit.damageReturn / 100.0
+		if (reflect > 0) d.add(State.me, Sim.S_LIFE, -reflect)
 	}
 
-	static boolean isShackle(integer type) {
-		return type == EFFECT_SHACKLE_MP || type == EFFECT_SHACKLE_TP
-			|| type == EFFECT_SHACKLE_STRENGTH || type == EFFECT_SHACKLE_MAGIC
-			|| type == EFFECT_SHACKLE_AGILITY || type == EFFECT_SHACKLE_WISDOM
-			|| type == EFFECT_RAW_SHACKLE_STRENGTH
+	// The stats a buff or a debuff moves, as opposed to damage or healing.
+	static boolean isBuff(integer stat) {
+		return stat == Sim.S_STR || stat == Sim.S_MAG || stat == Sim.S_SCI
+			|| stat == Sim.S_AGI || stat == Sim.S_WIS || stat == Sim.S_RES
+			|| stat == Sim.S_TP || stat == Sim.S_MP || stat == Sim.S_POWER
 	}
 
 	/* ------------------------------------------------------- the effect table */
@@ -449,7 +460,7 @@ class Sim {
 		if (type == EFFECT_VULNERABILITY) return Sim.S_REL
 
 		if (type == EFFECT_BUFF_STRENGTH || type == EFFECT_RAW_BUFF_STRENGTH
-			|| type == EFFECT_SHACKLE_STRENGTH) return Sim.S_STR
+			|| type == EFFECT_SHACKLE_STRENGTH || type == EFFECT_RAW_SHACKLE_STRENGTH) return Sim.S_STR
 		if (type == EFFECT_RAW_BUFF_MAGIC || type == EFFECT_SHACKLE_MAGIC) return Sim.S_MAG
 		if (type == EFFECT_RAW_BUFF_SCIENCE) return Sim.S_SCI
 		if (type == EFFECT_BUFF_AGILITY || type == EFFECT_RAW_BUFF_AGILITY
@@ -469,6 +480,7 @@ class Sim {
 	// Shackles, vulnerabilities and nova take away what their counterpart gives.
 	static boolean drains(integer type) {
 		return type == EFFECT_SHACKLE_STRENGTH
+			|| type == EFFECT_RAW_SHACKLE_STRENGTH
 			|| type == EFFECT_SHACKLE_MAGIC
 			|| type == EFFECT_SHACKLE_AGILITY
 			|| type == EFFECT_SHACKLE_WISDOM
@@ -486,14 +498,17 @@ class Sim {
 	static real scaleOf(integer type) {
 		if (type == EFFECT_HEAL) return State.wisMul
 		if (type == EFFECT_ABSOLUTE_SHIELD || type == EFFECT_RELATIVE_SHIELD) return State.resMul
-		if (type == EFFECT_NOVA_DAMAGE || type == EFFECT_NOVA_VITALITY) return State.sciMul
+		if (type == EFFECT_NOVA_DAMAGE) return State.sciMul
+		// Stat buffs and vitality scale on science ALONE — the engine never
+		// multiplies them by power, and shackles scale on magic alone.
+		if (type == EFFECT_NOVA_VITALITY || type == EFFECT_AFTEREFFECT) return State.sciBuff
 		if (type == EFFECT_BOOST_MAX_LIFE) return State.wisMul
 		if (type == EFFECT_BUFF_STRENGTH || type == EFFECT_BUFF_AGILITY
 			|| type == EFFECT_BUFF_WISDOM || type == EFFECT_BUFF_RESISTANCE
-			|| type == EFFECT_BUFF_TP || type == EFFECT_BUFF_MP) return State.sciMul
+			|| type == EFFECT_BUFF_TP || type == EFFECT_BUFF_MP) return State.sciBuff
 		if (type == EFFECT_SHACKLE_STRENGTH || type == EFFECT_SHACKLE_MAGIC
 			|| type == EFFECT_SHACKLE_AGILITY || type == EFFECT_SHACKLE_WISDOM
-			|| type == EFFECT_SHACKLE_TP || type == EFFECT_SHACKLE_MP) return State.magMul
+			|| type == EFFECT_SHACKLE_TP || type == EFFECT_SHACKLE_MP) return State.magDebuff
 		return 1.0
 	}
 }

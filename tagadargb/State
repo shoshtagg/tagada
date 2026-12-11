@@ -15,6 +15,8 @@ class Ent {
 	integer order            // play order within a round; lower acts first
 	integer move             // full MP: how far it can close before shooting
 	integer envelope         // how far it could reach us: full MP + damage range
+	real damageReturn = 0    // thorns: share of incoming raw damage reflected
+	integer dot = 0           // periodic damage still ticking on this entity
 
 	// Everything a buff or a shackle can move. Kept per entity so the same
 	// pricing code works on us, an ally or an enemy.
@@ -30,14 +32,6 @@ class Ent {
 	// 1.0 when this entity can actually bring its damage to bear soon, a small
 	// fraction when it cannot reach anything. Set once the whole board is known.
 	real engagement = 1.0
-
-	// Active effects snapshot (getEffects rows: [type, value, caster, turns,
-	// critical, item, target, modifiers]) plus the two totals pricing reads:
-	// damage still to tick through (poison, aftereffect) and healing still to
-	// land. Both bypass the shield model, so defence() handles them apart.
-	Array<Array<integer|real>> fxNow = []
-	real poisLeft = 0.0
-	real regenLeft = 0.0
 
 	constructor(integer id, integer cell, boolean hostile) {
 		this.id = id
@@ -56,31 +50,35 @@ class Ent {
 		this.wis = getWisdom(id) ?? 0
 		this.res = getResistance(id) ?? 0
 		this.power = getPower(id) ?? 0
-
-		this.fxNow = getEffects(id) ?? []
-		real dot = 0.0
-		real regen = 0.0
-		for (var row in this.fxNow) {
-			integer t = row[0] as integer
-			real v = row[1] as real
-			integer left = max(1, row[3] as integer)
-			// 13 = EFFECT_POISON, 25 = EFFECT_AFTEREFFECT: per-tick damage that
-			// ignores shields. 2/57 = EFFECT_HEAL / RAW_HEAL with turns > 0:
-			// periodic healing, also per-tick.
-			if (t == 13 || t == 25) {
-				dot += v * left
-			} else if ((t == 2 || t == 57) && (row[3] as integer) > 0) {
-				regen += v * left
-			}
-		}
-		this.poisLeft = dot
-		this.regenLeft = regen
-
+		this.damageReturn = getDamageReturn(id) ?? 0
+		this.dot = Ent.dotOf(id)
 		// getMP reports what is LEFT this round, so an enemy that already
 		// played looks immobile. getTotalMP is the honest threat radius.
 		this.order = getEntityTurnOrder(id) ?? 0
 		this.move = getTotalMP(id) ?? 0
 		this.envelope = this.move + Kit.reachOf(id)
+	}
+
+	/*
+	 * Damage already committed against this entity: poison and aftereffect
+	 * ticks that will land whether anyone likes it or not. Priced over the
+	 * same horizon defence() plans on, so a poisoned enemy counts as closer
+	 * to dead and a poisoned ally as closer to dying than raw life says.
+	 */
+	static integer dotOf(integer id) {
+		Array<Array<integer|real>>? fx = getEffects(id)
+		if (fx == null) return 0
+		integer total = 0
+		for (var e in fx) {
+			integer eid = e[0] as integer
+			if (eid != EFFECT_POISON && eid != EFFECT_AFTEREFFECT) continue
+			integer v = e[1] as integer
+			integer t = e[3] as integer
+			if (t < 0) t = 4        // infinite effects: price the horizon only
+			if (t > 4) t = 4
+			total += v * t
+		}
+		return total
 	}
 }
 
@@ -93,6 +91,7 @@ class State {
 	static integer mp = 0
 	static real life = 0
 	static real maxLife = 1
+	static integer dot = 0          // periodic damage ticking on us
 
 	// Stat scaling, re-read every turn: buffs and debuffs move these.
 	static real strMul = 1.0          // direct damage
@@ -100,6 +99,15 @@ class State {
 	static real wisMul = 1.0          // healing
 	static real sciMul = 1.0          // nova / aftereffect
 	static real resMul = 1.0          // shields we cast
+	static real sciBuff = 1.0         // stat buffs: science only, no power
+	static real magDebuff = 1.0       // shackles: magic only, no power
+	static real powerMul = 1.0        // life damage and raw power scaling
+	static real critExp = 1.0         // expected crit multiplier: 1 + 0.3 * agi/1000
+	static real wisRaw = 0            // life steal reads wisdom/1000, unscaled
+
+	// Bumped on every refresh so per-snapshot caches (Kit._arsenal, Kit._burst)
+	// cannot serve values computed before our last action changed the stats.
+	static integer version = 0
 
 	static Array<Ent> all = []
 	static Array<Ent> foes = []
@@ -123,6 +131,12 @@ class State {
 		State.wisMul = 1 + (getWisdom() ?? 0) / 100.0
 		State.sciMul = (1 + max(0, getScience() ?? 0) / 100.0) * power
 		State.resMul = 1 + (getResistance() ?? 0) / 100.0
+		State.sciBuff = 1 + (getScience() ?? 0) / 100.0
+		State.magDebuff = 1 + max(0, getMagic() ?? 0) / 100.0
+		State.powerMul = power
+		State.critExp = 1 + 0.3 * (getAgility() ?? 0) / 1000.0
+		State.wisRaw = getWisdom() ?? 0
+		State.version++
 
 		State.all = []
 		State.foes = []
@@ -157,15 +171,11 @@ class State {
 			}
 		}
 
-		// getAliveAllies is expected to contain us, but a self-cast chip is
-		// worthless if our own cell never made it into the aim table — make
-		// the guarantee explicit rather than trusting the team listing.
-		Ent? selfEnt = State.at[State.cell]
-		if (selfEnt == null || selfEnt.id != State.me) {
-			Ent me = new Ent(State.me, State.cell, false)
-			push(State.all, me)
-			push(State.friends, me)
-			State.at[State.cell] = me
+		for (Ent friend in State.friends) {
+			if (friend.id == State.me) {
+				State.dot = friend.dot
+				break;
+			}
 		}
 
 		// Second pass: an entity's output is only worth what it can deliver.

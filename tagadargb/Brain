@@ -15,10 +15,10 @@
 class Brain {
 	// Stop searching well short of the ceiling. Everything after this point
 	// still has to move and fire, and blowing the budget forfeits the turn.
-	static real SAFETY = 0.80
+	static real SAFETY = 0.70
 
-	static integer ROUNDS = 12       // hard stop; 10 TP cannot buy more
-	static integer TRIES = 8         // alternatives to try per round
+	static integer ROUNDS = 24       // hard stop; the op ceiling is the real guard
+	static integer TRIES = 40        // alternatives per round; unreachable shots must not end the turn
 
 	static void play() {
 		Board.init()

@@ -92,14 +92,20 @@ class Field {
 
 	// How much of a foe's burst survives a broken line of sight. Not zero — it
 	// has movement, and most of what it needs is one step sideways.
-	static real COVER = 0.35
+	static real COVER = 0.22
 
 	// tagadalive's CANDIE_MODIFIER: how much worse a cell that can kill us is
 	// than the same damage spread over cells that cannot.
 	static real LETHAL = 5.0
 
+	// Turn order decides who shoots first every round. A foe acting after us
+	// eats our whole turn before it can fire — it may not survive to shoot —
+	// while one acting before us always gets the first hit. Same burst, two
+	// different prices.
+	static real AFTER_US = 0.75
+
 	static real W_APPROACH = 40.0
-	static real W_HIDE = 120.0        // approach tie-break only, own scale
+	static real W_HIDE = 50.0        // approach tie-break only, own scale
 	static real W_ALLY = 6.0
 	static integer ALLY_SPAN = 8
 
@@ -154,7 +160,6 @@ class Field {
 
 		Field._stand = [:]
 		Field._peril = [:]
-		Field._perilRaw = [:]
 		for (Ent foe in State.foes) {
 			Field._stand[foe.id] = Board.reach(foe.cell, foe.move, State.blocked)
 		}
@@ -169,7 +174,6 @@ class Field {
 	 * means. Cached per turn for the same reason survey() is.
 	 */
 	static Map<integer, real> _peril = [:]
-	static Map<integer, real> _perilRaw = [:]
 
 	static real peril(integer cell) {
 		real? seen = Field._peril[cell]
@@ -186,6 +190,7 @@ class Field {
 			real burst = Kit.burstAt(foe.id, max(1, Board.dist(from, cell)))
 			if (burst <= 0) continue
 			if (!(lineOfSight(from, cell) ?? true)) burst = burst * Field.COVER
+			if (foe.order > State.order) burst = burst * Field.AFTER_US
 			incoming += burst
 		}
 
@@ -193,28 +198,18 @@ class Field {
 		// Dying is not a linear amount of bad. A cell where what can land on us
 		// exceeds what we have left is in a different category from one that
 		// merely hurts, and no linear risk term says so.
-		if (incoming > 0 && incoming >= State.life) {
+		if (incoming > 0 && incoming >= State.life - State.dot) {
 			cost += Field.risk * incoming * (Field.LETHAL - 1.0)
 		}
 
 		Field._peril[cell] = cost
-		Field._perilRaw[cell] = incoming
 		return cost
 	}
 
-	/*
-	 * The unweighted version of peril(): raw hit points that could land on
-	 * `cell`, before risk and lethality multipliers. Move shots price a
-	 * change of position in life points, not in the risk currency score()
-	 * uses, so they read this one.
-	 */
-	static real incoming(integer cell) {
-		Field.peril(cell)
-		return Field._perilRaw[cell] ?? 0.0
-	}
-
 	static real score(integer cell, real pw) {
-		real total = pw - Field.peril(cell)
+		// Cover is worth more than the raw trade says: a cell the enemy cannot
+		// see buys the whole next turn, not just the damage it would have done.
+		real total = pw - Field.peril(cell) * 1.25
 
 		for (Ent friend in State.friends) {
 			if (friend.id == State.me) continue
@@ -238,9 +233,43 @@ class Field {
 	 * backwards. moveToward costs 2500 operations and is only reached when the
 	 * turn had nothing better to do anyway.
 	 */
+	/*
+	 * True walking distance to the nearest foe, computed once per advance.
+	 * Manhattan distance is obstacle blind: around a wall it reports a gap
+	 * that no path can close, so the AI re-picks cells that look closer and
+	 * never actually arrive. A multi-source BFS over the walkable grid gives
+	 * the distance the legs will really have to cover.
+	 */
+	static Map<integer, integer> _foeField = [:]
+
+	static void foeField() {
+		Field._foeField = [:]
+		Array<integer> frontier = []
+		for (Ent foe in State.foes) {
+			if (Field._foeField[foe.cell] == null) {
+				Field._foeField[foe.cell] = 0
+				push(frontier, foe.cell)
+			}
+		}
+		integer step = 0
+		while (count(frontier) > 0) {
+			step++
+			Array<integer> next = []
+			for (integer c in frontier) {
+				for (integer n in Board.nb[c]) {
+					if (Field._foeField[n] != null) continue
+					Field._foeField[n] = step
+					push(next, n)
+				}
+			}
+			frontier = next
+		}
+	}
+
 	static void advance() {
 		Ent? nearest = null
 		integer here = 999
+		Field.foeField()
 		for (Ent foe in State.foes) {
 			integer d = Board.dist(State.cell, foe.cell)
 			if (d < here) {
@@ -249,6 +278,7 @@ class Field {
 			}
 		}
 		if (nearest == null) return;
+		integer herePath = Field._foeField[State.cell] ?? here
 
 		// Among the cells that genuinely close the gap, take the one the fewest
 		// enemies can see. Walking up in the open hands them a free turn of
@@ -256,15 +286,16 @@ class Field {
 		integer target = -1
 		real top = -1000000.0
 		for (integer cell in Board.order) {
-			integer gap = 99
-			for (Ent foe in State.foes) {
-				integer d = Board.dist(cell, foe.cell)
-				if (d < gap) gap = d
-			}
-			if (gap >= here) continue
+			integer gap = Field._foeField[cell] ?? 99
+			if (gap >= herePath) continue
 
 			real s = -Field.W_APPROACH * gap
 			for (Ent foe in State.foes) {
+				// Hiding only pays when the foe could actually hurt us from
+				// there. A burst of zero means nothing it owns reaches this
+				// cell, and breaking line of sight to it is a free detour.
+				integer d = Board.dist(foe.cell, cell)
+				if (Kit.burstAt(foe.id, d) <= 0) continue
 				if (!(lineOfSight(foe.cell, cell) ?? true)) s += Field.W_HIDE
 			}
 			if (s > top) {
