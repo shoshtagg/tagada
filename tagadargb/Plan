@@ -60,6 +60,20 @@ class Plan {
 				// to roll the same number — so shots that move the fight get
 				// the tie-break they earn.
 				if (spec.isGun) score = score * 2.0
+				// Desperation pricing: when what can land on us this turn is a
+				// real slice of what we have left, keeping us standing beats
+				// any damage we could deal — the fight is already lost if the
+				// burst connects. Scaled by threat over life so a chip of
+				// armor early is not worth a wasted turn, but a heal at the
+				// edge is worth several shots.
+				if (spec.canMend) {
+					real threat = Field.peril(State.cell)
+					if (threat > 0) {
+						real panic = threat / max(1.0, State.life)
+						if (panic > 2.0) panic = 2.0
+						score = score * (1.0 + panic)
+					}
+				}
 				if (score <= 0) continue
 				push(shots, new Shot(spec, at, score, cost))
 			}
