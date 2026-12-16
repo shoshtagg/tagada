@@ -12,6 +12,7 @@ from src.tools.ultimate import (
     ensure_batch_main,
     result,
     scenario,
+    run,
 )
 
 
@@ -66,6 +67,8 @@ def main():
     if sys.argv[1:] == ["validation"]:
         campaign, count, seed = "dispel-validation", 60, 951600
         modes = ["select", "hold", "delay"]
+    if sys.argv[1:] == ["transfer"]:
+        campaign = "transfer"
     ensure_batch_main()
     with (
         GeneratorPool(
@@ -73,6 +76,20 @@ def main():
         ) as pool,
         (ROOT / ".cache" / f"{campaign}.jsonl").open("x") as out,
     ):
+        if campaign == "transfer":
+            foes = [
+                profile
+                for file in ("panel", "unseen")
+                for profile in json.loads(
+                    (ROOT / "tests/ultimate" / f"{file}.json").read_text()
+                )
+                if {22, 34}.issubset(profile["chips"])
+            ]
+            trials = {
+                mode: (me, artifact(variant(mode))) for mode in ("select", "hold")
+            }
+            run(pool, foes, trials, range(951800, 951810), 1, out)
+            return
         for name in modes:
             path = artifact(variant(name))
             jobs = []

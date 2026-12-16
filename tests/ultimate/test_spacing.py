@@ -144,3 +144,17 @@ def test_dispel_candidates_are_distinct():
     )
     with pytest.raises(ValueError):
         variant("invalid")
+
+
+def test_level95_validation_excludes_training_seeds():
+    from src.tools.level95_report import audit
+
+    rows = [
+        dict(variant=m, seed=s, opponent=1, outcome="L", peak=0.1, errors=0, warnings=0)
+        for m in ("select", "hold", "delay")
+        for s in range(951600, 951660)
+    ]
+    assert audit("dispel-validation", rows)["delay", "L"] == 60
+    rows[-1]["seed"] = 1348647969
+    with pytest.raises(ValueError):
+        audit("dispel-validation", rows)
