@@ -13,3 +13,11 @@
 |Priorité de cible|70 V sur 270 contre 65|Rejet|
 |Approche et repli sous poison|80 V sur 270 contre 57|Conserver le Challenger hors production|
 |Experts Challenger|6 V|Aucune régression sur cette graine|
+
+## Deuxième cycle
+
+|Étape|Mesure|Décision|
+|---|---|---|
+|Attente et tir abrité sans filtre|79 V sur 288 contre 50, 5/6 Expert|Écarter, régression sur Betalpha|
+|Plan limité au poison en ligne|85 V sur 270 contre 56, 6/6 Expert|Garder sous contrôle généraliste|
+|Profils non vus|208 V sur 240 dans chaque groupe|Associer cdc72318 après vérification sur le serveur|
