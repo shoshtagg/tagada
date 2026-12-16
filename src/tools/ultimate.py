@@ -2,12 +2,13 @@
 
 import argparse
 import hashlib
-import math
-from collections import Counter, defaultdict
 import json
+import math
 import re
+from collections import Counter, defaultdict
 from pathlib import Path
-from src.localfight.batch import GeneratorPool, DEFAULT_JVM_FLAGS, ensure_batch_main
+
+from src.localfight.batch import DEFAULT_JVM_FLAGS, GeneratorPool, ensure_batch_main
 from src.localfight.logs import collect_logs
 
 ROOT = Path(__file__).resolve().parents[2]

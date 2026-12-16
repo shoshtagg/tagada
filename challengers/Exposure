@@ -1,0 +1,21 @@
+// Cost of exposing a cell to a mobile, high-magic opponent.
+// Test actual launch geometry from each reachable square, not just the nearest one.
+static real poisonExposure(integer cell) {
+    for (Ent rival in State.foes) {
+        if (rival.summoned || rival.mag < 150 || rival.mag <= rival.str) continue
+        Array<integer>? stands = Field._stand[rival.id]
+        if (stands == null) continue
+        for (Shell item in Kit.arsenalOf(rival.id)) {
+            if (!item.isGun || item.id != WEAPON_FLAME_THROWER) continue
+            for (integer from in stands) {
+                if (getOperations() > getMaxOperations() * 0.62) return 0.0
+                integer gap = Board.dist(from, cell)
+                if (gap < item.lo || gap > item.hi) continue
+                if (!Board.aimable(item.launch, from, cell)) continue
+                if (item.sight && !(lineOfSight(from, cell, [State.me]) ?? false)) continue
+                return item.dmg * min(2, floor(rival.tp / item.cost))
+            }
+        }
+    }
+    return 0.0
+}

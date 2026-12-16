@@ -1,5 +1,7 @@
 import json
+
 import pytest
+
 from src.tools.ultimate import BASE, PANEL, ROOT, compare, release, scenario, variants
 from src.tools.ultimate_history import measures
 
@@ -55,3 +57,29 @@ def test_poison_and_neutral():
         and m["high_healing"]
         and m["errors"] == 1
     )
+
+
+def test_exposure_challenger():
+    from src.tools.poison_lab import attack
+
+    code = attack(release(), 6)
+    assert code.count("Field.poisonExposure(cell)") == 2
+    assert code.count("static real poisonExposure(") == 1
+    assert "rival.mag >= 150" in code and "WEAPON_FLAME_THROWER" in code
+    assert attack(release(), 0) == release()
+
+
+def test_progression_snapshot():
+    from src.tools.ultimate_snapshot import snapshot
+
+    base = json.loads(PANEL.read_text())[0]
+    profile = {"level": base["level"], "capital": 0, "components": [None]}
+    for k, v in base.items():
+        if isinstance(v, list):
+            profile[k] = [{"template": t} for t in v]
+        else:
+            profile["total_" + k] = v
+    f = dict(chips=[], weapons=[], resources=[], components=[], habs=0)
+    assert snapshot(profile, f)["stats"] == base
+    profile["total_tp"] += 1
+    assert snapshot(profile, f)["stats"]["tp"] == base["tp"] + 1
