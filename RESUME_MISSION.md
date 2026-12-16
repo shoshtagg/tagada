@@ -21,4 +21,4 @@ La boucle de Potager est arrêtée. Refaire le contrôle en lecture seule et com
 
 Tester un choix de case qui tient compte du délai avant la prochaine dissipation et de la possibilité d’un tir décisif. Comparer plusieurs programmes adverses avec et sans Libération, puis des profils poison à forte résistance. Réserver de nouvelles graines pour la validation indépendante. Contrôler les six Experts et le budget avant tout déploiement. Reprendre le Potager après examen des résultats et arrêter au prochain échec. Aucun processus autonome ne reste lancé.
 
-Dernier commit de résultats . Les 4 773 nouvelles simulations portent le total à 17 067. Toutes les expériences lancées sont terminées. Rejet de hold au contrôle sur six profils, 24/60 contre 31/60 pour cdc72318.
+Dernier commit de résultats `8be42a0`. Les 4 773 nouvelles simulations portent le total à 17 067. Toutes les expériences lancées sont terminées. Rejet de hold au contrôle sur six profils, 24/60 contre 31/60 pour cdc72318.
