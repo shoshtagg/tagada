@@ -1,0 +1,2102 @@
+/*
+ * Static board geometry.
+ *
+ * Obstacles are fixed for the whole fight (every setObstacle call in the
+ * generator lives inside map generation), so the coordinate and walkability
+ * tables are built once and read for free from then on. Statics survive
+ * across turns within a fight, so `_ready` really does mean "already paid".
+ *
+ * Cost: ~35k operations, once. Everything after is array reads at 1 op.
+ */
+class Board {
+	static integer CELLS = 613
+
+	static Array<integer> px = []            // cell id -> x, always in [-17, 17]
+	static Array<integer> py = []            // cell id -> y
+	static Array<boolean> solid = []         // cell id -> obstacle (or off-map)
+	static Array<Array<integer>> nb = []     // cell id -> walkable orthogonal neighbours
+
+	static boolean _ready = false
+
+	static void init() {
+		if (Board._ready) return;
+		Board._ready = true
+
+		for (integer id = 0; id < Board.CELLS; id++) {
+			push(Board.px, getCellX(id) ?? 0)
+			push(Board.py, getCellY(id) ?? 0)
+			push(Board.solid, isObstacle(id) ?? true)
+		}
+
+		// Cell ids are laid out so that +18 is x+1 and +17 is y+1, but the
+		// board is a diamond, so the arithmetic wraps at the edges. Confirm
+		// each candidate really is the neighbour it claims to be.
+		for (integer id = 0; id < Board.CELLS; id++) {
+			Array<integer> out = []
+			Board._link(out, id, id + 18, 1, 0)
+			Board._link(out, id, id - 18, -1, 0)
+			Board._link(out, id, id + 17, 0, 1)
+			Board._link(out, id, id - 17, 0, -1)
+			push(Board.nb, out)
+		}
+	}
+
+	static void _link(Array<integer> out, integer from, integer to, integer dx, integer dy) {
+		if (to < 0 || to >= Board.CELLS) return;
+		if (Board.solid[to]) return;
+		if (Board.px[to] != Board.px[from] + dx) return;
+		if (Board.py[to] != Board.py[from] + dy) return;
+		push(out, to)
+	}
+
+	// Manhattan, exactly what the engine's getCellDistance computes, but from
+	// our own tables: 6 ops instead of 15, and it leaves dx/dy available.
+	static integer dist(integer a, integer b) {
+		return abs(Board.px[a] - Board.px[b]) + abs(Board.py[a] - Board.py[b])
+	}
+
+	/*
+	 * Mirror of Map.verifyRange's launch-type gate. The mask is inverted
+	 * logic: a bit that is NOT set forbids that family of offsets.
+	 *   bit 1 -> orthogonal lines allowed
+	 *   bit 2 -> pure diagonals allowed
+	 *   bit 4 -> everything else allowed
+	 * Casting on your own cell is always legal, checked before the mask.
+	 */
+	static boolean aimable(integer launch, integer from, integer to) {
+		if (from == to) return true
+		integer dx = Board.px[from] - Board.px[to]
+		integer dy = Board.py[from] - Board.py[to]
+		if ((launch & 1) == 0 && (dx == 0 || dy == 0)) return false
+		integer ax = abs(dx)
+		integer ay = abs(dy)
+		if ((launch & 2) == 0 && ax == ay) return false
+		if ((launch & 4) == 0 && ax != ay && dx != 0 && dy != 0) return false
+		return true
+	}
+
+	/*
+	 * Cells reachable on foot, cheapest-first.
+	 *
+	 * `order` comes out in BFS order, so the first cell in it that satisfies
+	 * a condition is also the cheapest one — that is what keeps MP in the
+	 * bank for the retreat.
+	 */
+	static Map<integer, integer> cost = [:]
+	static Array<integer> order = []
+
+	/*
+	 * Every cell an entity could stand on after spending `mp`, walls and
+	 * bodies respected. Returned rather than written into the shared walk
+	 * state, because this gets asked about OTHER entities while our own walk
+	 * result is still being read.
+	 */
+	static Array<integer> reach(integer start, integer mp, Map<integer, boolean> blocked) {
+		Array<integer> out = [start]
+		if (mp <= 0) return out
+
+		Map<integer, boolean> seen = [:]
+		seen[start] = true
+		Array<integer> frontier = [start]
+		for (integer step = 1; step <= mp; step++) {
+			Array<integer> next = []
+			for (integer cell in frontier) {
+				for (integer n in Board.nb[cell]) {
+					if (seen[n] != null) continue
+					if (blocked[n] != null) continue
+					seen[n] = true
+					push(out, n)
+					push(next, n)
+				}
+			}
+			if (count(next) == 0) break
+			frontier = next
+		}
+		return out
+	}
+
+	/*
+	 * Which of `cells` is closest to `to`, in range terms.
+	 *
+	 * Deliberately Manhattan, and deliberately not a flood: firing range in
+	 * this game is Manhattan whatever stands in between. A wall decides
+	 * whether a shot connects — a separate question, asked separately — but
+	 * never how far away the target counts as being.
+	 */
+	static integer closest(Array<integer> cells, integer to) {
+		integer best = -1
+		integer far = 999
+		for (integer c in cells) {
+			integer d = Board.dist(c, to)
+			if (d < far) {
+				far = d
+				best = c
+				if (far == 0) return c
+			}
+		}
+		return best
+	}
+
+	static void walk(integer start, integer mp, Map<integer, boolean> blocked) {
+		Board.cost = [:]
+		Board.order = []
+		Board.cost[start] = 0
+		push(Board.order, start)
+		if (mp <= 0) return;
+
+		Array<integer> frontier = [start]
+		for (integer step = 1; step <= mp; step++) {
+			Array<integer> next = []
+			for (integer cell in frontier) {
+				for (integer n in Board.nb[cell]) {
+					if (Board.cost[n] != null) continue
+					if (blocked[n] != null) continue
+					Board.cost[n] = step
+					push(Board.order, n)
+					push(next, n)
+				}
+			}
+			if (count(next) == 0) break
+			frontier = next
+		}
+	}
+}
+
+/*
+ * Our equipment, read once per fight straight from the engine.
+ *
+ * Nothing here is hardcoded: ids come from getWeapons()/getChips() and every
+ * property from the natives, so re-equipping the leek changes the AI's
+ * behaviour with no code change. Effects are kept as raw rows and interpreted
+ * at simulation time, which is what lets one code path handle damage, heals,
+ * shields and debuffs alike.
+ */
+class Spec {
+	integer id
+	boolean isGun               // weapon (true) or chip (false)
+	string label
+
+	integer cost
+	integer minRange
+	integer maxRange
+	integer launch              // launch-type bitmask
+	integer zone                // AREA_* constant
+	boolean needSight
+	integer maxUses             // -1 = unlimited
+	integer cool                // turns before it can be used again, 0 for weapons
+
+	// [effectId, min, max, turns, targets, modifiers] rows, exactly as the
+	// engine reports them.
+	Array<Array<integer|real>> fx = []
+
+	// Cheap classification, used only to prune: an item with no effect that
+	// can ever land on an enemy is never worth aiming at one.
+	boolean canHarm = false
+	boolean canMend = false
+
+	// Summon chips (puny_bulb and friends) do not fire: they call a bulb
+	// into the field, which needs summon() and its own AI to be worth the
+	// TP. useChipOnCell would spawn an idiot that never acts.
+	boolean isSummon = false
+
+	constructor(integer id, boolean isGun) {
+		this.id = id
+		this.isGun = isGun
+
+		if (isGun) {
+			this.label = getWeaponName(id) ?? ('weapon' + id)
+			this.cost = getWeaponCost(id) ?? 0
+			this.minRange = getWeaponMinRange(id) ?? 0
+			this.maxRange = getWeaponMaxRange(id) ?? 0
+			this.launch = getWeaponLaunchType(id) ?? LAUNCH_TYPE_CIRCLE
+			this.zone = getWeaponArea(id) ?? AREA_POINT
+			this.needSight = weaponNeedLos(id) ?? true
+			this.maxUses = getWeaponMaxUses(id) ?? -1
+			this.cool = 0
+			this.fx = getWeaponEffects(id) ?? []
+		} else {
+			this.label = getChipName(id) ?? ('chip' + id)
+			this.cost = getChipCost(id) ?? 0
+			this.minRange = getChipMinRange(id) ?? 0
+			this.maxRange = getChipMaxRange(id) ?? 0
+			this.launch = getChipLaunchType(id) ?? LAUNCH_TYPE_CIRCLE
+			this.zone = getChipArea(id) ?? AREA_POINT
+			this.needSight = chipNeedLos(id) ?? true
+			this.maxUses = getChipMaxUses(id) ?? -1
+			this.cool = getChipCooldown(id) ?? 0
+			this.fx = getChipEffects(id) ?? []
+		}
+
+		for (var row in this.fx) {
+			integer type = row[0] as integer
+			if (type == EFFECT_SUMMON) this.isSummon = true
+			integer targets = row[4] as integer
+			boolean onFoes = (targets & EFFECT_TARGET_ENEMIES) != 0
+			boolean onUs = (targets & (EFFECT_TARGET_CASTER | EFFECT_TARGET_ALLIES)) != 0
+
+			if (Kit.hurts(type)) {
+				if (onFoes) this.canHarm = true
+			} else if (Sim.drains(type)) {
+				// A shackle or a vulnerability is an attack, just not a damaging one.
+				if (onFoes) this.canHarm = true
+			} else if (Sim.slotOf(type) != Sim.S_NONE) {
+				// Anything else that moves a stat in our favour is support.
+				if (onUs) this.canMend = true
+			}
+		}
+	}
+
+	// Uses left this turn. getItemUses is a per-turn counter the engine keeps
+	// for us, so there is no local bookkeeping to get out of sync.
+	integer usesLeft() {
+		if (this.maxUses < 0) return 99
+		return this.maxUses - (getItemUses(this.id) ?? 0)
+	}
+
+	boolean ready() {
+		if (this.usesLeft() <= 0) return false
+		if (this.isGun) return true
+		return (getCooldown(this.id) ?? 0) == 0
+	}
+
+	// The engine charges 1 TP to swap weapons, and charges it even when you
+	// "swap" to the weapon already in hand — so only ever call setWeapon when
+	// it actually changes something.
+	integer realCost(integer held) {
+		if (this.isGun && held != this.id) return this.cost + 1
+		return this.cost
+	}
+
+	/*
+	 * Cells this item hits when aimed at `at` from `from`.
+	 * Point areas are the overwhelmingly common case and need no native call.
+	 */
+	Array<integer> splash(integer from, integer at) {
+		if (this.zone == AREA_POINT) return [at]
+		Array<integer>? cells = this.isGun
+			? getWeaponEffectiveArea(this.id, at, from)
+			: getChipEffectiveArea(this.id, at, from)
+		if (cells == null || count(cells) == 0) return [at]
+		return cells
+	}
+}
+
+/*
+ * An entity's per-TP output, bucketed by the stat that multiplies it. Only the
+ * best item in each bucket counts: a turn is spent on the strongest thing that
+ * fits, not on the average of everything owned.
+ */
+class Profile {
+	real dmgStr = 0.0        // scales with strength
+	real dmgMag = 0.0        // poison, scales with magic
+	real dmgSci = 0.0        // nova / aftereffect, scales with science
+	real dmgFlat = 0.0       // scales with nothing
+	real heal = 0.0          // scales with wisdom
+	real shield = 0.0        // absolute shield per TP, scales with resistance
+
+	void absorb(Array<Array<integer|real>>? effects, integer cost) {
+		if (effects == null || cost <= 0) return;
+		for (var row in effects) {
+			integer type = row[0] as integer
+			real rate = ((row[1] as real) + (row[2] as real)) / 2.0 / cost
+			if (rate <= 0) continue
+			integer turns = row[3] as integer
+
+			if (type == EFFECT_DAMAGE || type == EFFECT_LIFE_DAMAGE) {
+				if (rate > this.dmgStr) this.dmgStr = rate
+			} else if (type == EFFECT_POISON) {
+				real spread = rate * max(1, turns)
+				if (spread > this.dmgMag) this.dmgMag = spread
+			} else if (type == EFFECT_NOVA_DAMAGE || type == EFFECT_AFTEREFFECT) {
+				if (rate > this.dmgSci) this.dmgSci = rate
+			} else if (type == EFFECT_HEAL || type == EFFECT_RAW_HEAL) {
+				if (rate > this.heal) this.heal = rate
+			} else if (type == EFFECT_ABSOLUTE_SHIELD || type == EFFECT_RAW_ABSOLUTE_SHIELD) {
+				if (rate > this.shield) this.shield = rate
+			}
+		}
+	}
+}
+
+/*
+ * One damaging item, priced for one entity.
+ *
+ * Cost and range are properties of the item; the damage is not — it is what
+ * THIS entity's strength, magic, science and power turn that item into. That
+ * is the whole point: it makes our firepower and an enemy's threat two
+ * readings of the same instrument, in hit points, comparable directly.
+ *
+ * The range fields are `lo` and `hi`, never `min` and `max`: a field named
+ * after a native shadows it, silently, for the whole class.
+ */
+class Shell {
+	integer id
+	boolean isGun
+	integer cost
+	integer lo
+	integer hi
+	integer launch
+	boolean sight
+	integer uses               // -1 = unlimited within a turn
+	real dmg                   // expected damage of one use
+	real rate                  // dmg per TP; the greedy fill spends in this order
+}
+
+class Kit {
+	static Array<Spec> all = []
+	static boolean _ready = false
+
+	static void init() {
+		if (Kit._ready) return;
+		Kit._ready = true
+
+		Array<integer>? weapons = getWeapons()
+		if (weapons != null) {
+			for (integer w in weapons) push(Kit.all, new Spec(w, true))
+		}
+		Array<integer>? chips = getChips()
+		if (chips != null) {
+			for (integer c in chips) push(Kit.all, new Spec(c, false))
+		}
+	}
+
+	static boolean hurts(integer type) {
+		return type == EFFECT_DAMAGE
+			|| type == EFFECT_POISON
+			|| type == EFFECT_NOVA_DAMAGE
+			|| type == EFFECT_AFTEREFFECT
+			|| type == EFFECT_LIFE_DAMAGE
+	}
+
+	/*
+	 * What an entity's kit is worth per point of TP, split by the stat that
+	 * scales it. This is what lets a buff be priced without naming it: change
+	 * a stat, re-run the profile, and the difference is damage per turn.
+	 *
+	 * Loadouts are fixed for the fight, so each entity is profiled once.
+	 */
+	static Map<integer, Profile> _profile = [:]
+
+	static Profile profileOf(integer id) {
+		Profile? cached = Kit._profile[id]
+		if (cached != null) return cached
+
+		Profile p = new Profile()
+		Array<integer>? weapons = getWeapons(id)
+		if (weapons != null) {
+			for (integer w in weapons) {
+				p.absorb(getWeaponEffects(w), getWeaponCost(w) ?? 0)
+			}
+		}
+		Array<integer>? chips = getChips(id)
+		if (chips != null) {
+			for (integer c in chips) {
+				p.absorb(getChipEffects(c), getChipCost(c) ?? 0)
+			}
+		}
+		Kit._profile[id] = p
+		return p
+	}
+
+	// Furthest an entity can deal damage from, used to size its threat
+	// envelope. Loadouts never change mid-fight, so this is cached.
+	static Map<integer, integer> _reach = [:]
+
+	static integer reachOf(integer id) {
+		integer? cached = Kit._reach[id]
+		if (cached != null) return cached
+
+		integer best = 0
+		Array<integer>? weapons = getWeapons(id)
+		if (weapons != null) {
+			for (integer w in weapons) {
+				if (!Kit._harmful(getWeaponEffects(w))) continue
+				integer range = getWeaponMaxRange(w) ?? 0
+				if (range > best) best = range
+			}
+		}
+		Array<integer>? chips = getChips(id)
+		if (chips != null) {
+			for (integer c in chips) {
+				if (!Kit._harmful(getChipEffects(c))) continue
+				integer range = getChipMaxRange(c) ?? 0
+				if (range > best) best = range
+			}
+		}
+
+		Kit._reach[id] = best
+		return best
+	}
+
+	static boolean _harmful(Array<Array<integer|real>>? effects) {
+		if (effects == null) return false
+		for (var row in effects) {
+			if (Kit.hurts(row[0] as integer)) return true
+		}
+		return false
+	}
+
+	/*
+	 * Every damaging item an entity carries, best value per TP first, with the
+	 * damage already scaled by that entity's own stats. Loadouts and stats that
+	 * matter here are fixed for the fight, so this is built once per entity.
+	 */
+	static Map<integer, Array<Shell>> _arsenal = [:]
+	static integer _arsenalV = -1
+
+	static Array<Shell> arsenalOf(integer id) {
+		// Stats move during the fight (our buffs, their shackles), so the
+		// arsenal is only valid for the snapshot it was priced on.
+		if (Kit._arsenalV != State.version) {
+			Kit._arsenal = [:]
+			Kit._arsenalV = State.version
+		}
+		Array<Shell>? cached = Kit._arsenal[id]
+		if (cached != null) return cached
+
+		real power = 1 + (getPower(id) ?? 0) / 100.0
+		real str = (1 + max(0, getStrength(id) ?? 0) / 100.0) * power
+		real mag = (1 + max(0, getMagic(id) ?? 0) / 100.0) * power
+		real sci = (1 + max(0, getScience(id) ?? 0) / 100.0) * power
+		real sciBuff = 1 + (getScience(id) ?? 0) / 100.0
+		real crit = 1 + 0.3 * (getAgility(id) ?? 0) / 1000.0
+
+		Array<Shell> out = []
+		Array<integer>? weapons = getWeapons(id)
+		if (weapons != null) {
+			for (integer w in weapons) Kit._arm(out, w, true, str, mag, sci, sciBuff, crit)
+		}
+		Array<integer>? chips = getChips(id)
+		if (chips != null) {
+			for (integer c in chips) Kit._arm(out, c, false, str, mag, sci, sciBuff, crit)
+		}
+		Kit._arsenal[id] = out
+		return out
+	}
+
+	static void _arm(Array<Shell> out, integer item, boolean isGun, real str, real mag, real sci, real sciBuff, real crit) {
+		Array<Array<integer|real>>? fx = isGun ? getWeaponEffects(item) : getChipEffects(item)
+		if (fx == null) return;
+
+		real dmg = 0.0
+		for (var row in fx) {
+			if (((row[4] as integer) & EFFECT_TARGET_ENEMIES) == 0) continue
+			integer type = row[0] as integer
+			real avg = ((row[1] as real) + (row[2] as real)) / 2.0
+			if (type == EFFECT_DAMAGE || type == EFFECT_LIFE_DAMAGE) {
+				dmg += avg * str
+			} else if (type == EFFECT_POISON) {
+				dmg += avg * mag * Sim.durationWorth(max(1, row[3] as integer))
+			} else if (type == EFFECT_NOVA_DAMAGE) {
+				dmg += avg * sci
+			} else if (type == EFFECT_AFTEREFFECT) {
+				// Periodic and science-only: no power factor, hits every turn.
+				dmg += avg * sciBuff * (1 + Sim.durationWorth(max(1, row[3] as integer)))
+			}
+		}
+		dmg *= crit
+		if (dmg <= 0) return;
+
+		integer cost = isGun ? (getWeaponCost(item) ?? 0) : (getChipCost(item) ?? 0)
+		if (cost <= 0) return;
+
+		Shell s = new Shell()
+		s.id = item
+		s.isGun = isGun
+		s.cost = cost
+		s.dmg = dmg
+		s.rate = dmg / cost
+		if (isGun) {
+			s.lo = getWeaponMinRange(item) ?? 0
+			s.hi = getWeaponMaxRange(item) ?? 0
+			s.launch = getWeaponLaunchType(item) ?? LAUNCH_TYPE_CIRCLE
+			s.sight = weaponNeedLos(item) ?? true
+			s.uses = getWeaponMaxUses(item) ?? -1
+		} else {
+			s.lo = getChipMinRange(item) ?? 0
+			s.hi = getChipMaxRange(item) ?? 0
+			s.launch = getChipLaunchType(item) ?? LAUNCH_TYPE_CIRCLE
+			s.sight = chipNeedLos(item) ?? true
+			s.uses = getChipMaxUses(item) ?? -1
+			// A chip that goes on cooldown at all can only ever be fired once in
+			// a turn, whatever its use limit claims. Without this the fill
+			// happily spends ten TP on two casts of a one-shot chip.
+			if ((getChipCooldown(item) ?? 0) > 0 && (s.uses < 0 || s.uses > 1)) s.uses = 1
+		}
+
+		// Insertion sort, best rate first. The fill below depends on the order
+		// and no entity carries enough items for this to cost anything.
+		integer at = count(out)
+		push(out, s)
+		while (at > 0 && out[at - 1].rate < s.rate) {
+			out[at] = out[at - 1]
+			at--
+		}
+		out[at] = s
+	}
+
+	/*
+	 * The most damage an entity can put into a single target standing `d` cells
+	 * away, spending its whole TP budget on whatever reaches.
+	 *
+	 * Line of sight and launch geometry are left out on purpose. We do not know
+	 * which cell the enemy will choose to shoot from, and when sizing what can
+	 * be done TO us, assuming the worst is the safe direction to be wrong in.
+	 */
+	static Map<integer, real> _burst = [:]
+	static integer _burstV = -1
+
+	static real burstAt(integer id, integer d) {
+		// Cached per snapshot rather than per fight: cooldowns tick AND our
+		// debuffs move the stats the burst is priced from, so anything older
+		// than the last State.refresh is a different fighter.
+		if (Kit._burstV != State.version) {
+			Kit._burst = [:]
+			Kit._burstV = State.version
+		}
+
+		if (d < 0) d = 0
+		if (d > 31) d = 31
+		integer key = id * 32 + d
+		real? cached = Kit._burst[key]
+		if (cached != null) return cached
+
+		integer tp = getTotalTP(id) ?? 0
+		real total = 0.0
+		for (Shell s in Kit.arsenalOf(id)) {
+			if (tp < s.cost) continue
+			if (d < s.lo || d > s.hi) continue
+			// Do not credit an entity with a chip it cannot cast. getItemUses
+			// is self-only, so per-turn use limits stay unmodelled for enemies;
+			// cooldowns are the half of it we can actually see.
+			if (!s.isGun && (getCooldown(s.id, id) ?? 0) > 0) continue
+			integer shots = floor(tp / s.cost)
+			if (s.uses >= 0 && shots > s.uses) shots = s.uses
+			if (shots <= 0) continue
+			total += shots * s.dmg
+			tp -= shots * s.cost
+		}
+		Kit._burst[key] = total
+		return total
+	}
+}
+
+/*
+ * Everything the turn's decisions read about the board, snapshotted once and
+ * then re-snapshotted after each action we actually play — so the next round
+ * of the loop scores against corpses, spent cooldowns and new shields.
+ */
+class Ent {
+	integer id
+	integer cell
+	real life
+	real maxLife
+	real absShield
+	real relShield
+	boolean hostile
+	boolean summoned
+	integer order            // play order within a round; lower acts first
+	integer move             // full MP: how far it can close before shooting
+	integer envelope         // how far it could reach us: full MP + damage range
+	real damageReturn = 0    // thorns: share of incoming raw damage reflected
+	integer dot = 0           // periodic damage still ticking on this entity
+
+	// Everything a buff or a shackle can move. Kept per entity so the same
+	// pricing code works on us, an ally or an enemy.
+	real tp
+	real str
+	real mag
+	real sci
+	real agi
+	real wis
+	real res
+	real power
+
+	// 1.0 when this entity can actually bring its damage to bear soon, a small
+	// fraction when it cannot reach anything. Set once the whole board is known.
+	real engagement = 1.0
+
+	constructor(integer id, integer cell, boolean hostile) {
+		this.id = id
+		this.cell = cell
+		this.hostile = hostile
+		this.life = getLife(id) ?? 0
+		this.maxLife = max(1, getTotalLife(id) ?? 1)
+		this.absShield = getAbsoluteShield(id) ?? 0
+		this.relShield = getRelativeShield(id) ?? 0
+		this.summoned = isSummon(id) ?? false
+		this.tp = getTotalTP(id) ?? 0
+		this.str = getStrength(id) ?? 0
+		this.mag = getMagic(id) ?? 0
+		this.sci = getScience(id) ?? 0
+		this.agi = getAgility(id) ?? 0
+		this.wis = getWisdom(id) ?? 0
+		this.res = getResistance(id) ?? 0
+		this.power = getPower(id) ?? 0
+		this.damageReturn = getDamageReturn(id) ?? 0
+		this.dot = Ent.dotOf(id)
+		// getMP reports what is LEFT this round, so an enemy that already
+		// played looks immobile. getTotalMP is the honest threat radius.
+		this.order = getEntityTurnOrder(id) ?? 0
+		this.move = getTotalMP(id) ?? 0
+		this.envelope = this.move + Kit.reachOf(id)
+	}
+
+	/*
+	 * Damage already committed against this entity: poison and aftereffect
+	 * ticks that will land whether anyone likes it or not. Priced over the
+	 * same horizon defence() plans on, so a poisoned enemy counts as closer
+	 * to dead and a poisoned ally as closer to dying than raw life says.
+	 */
+	static integer dotOf(integer id) {
+		Array<Array<integer|real>>? fx = getEffects(id)
+		if (fx == null) return 0
+		integer total = 0
+		for (var e in fx) {
+			integer eid = e[0] as integer
+			if (eid != EFFECT_POISON && eid != EFFECT_AFTEREFFECT) continue
+			integer v = e[1] as integer
+			integer t = e[3] as integer
+			if (t < 0) t = 4        // infinite effects: price the horizon only
+			if (t > 4) t = 4
+			total += v * t
+		}
+		return total
+	}
+}
+
+class State {
+	static integer me = 0
+	static integer order = 0          // our own play order within a round
+	static integer cell = 0
+	static integer held = -1          // weapon currently in hand
+	static integer tp = 0
+	static integer mp = 0
+	static real life = 0
+	static real maxLife = 1
+	static integer dot = 0          // periodic damage ticking on us
+
+	// Stat scaling, re-read every turn: buffs and debuffs move these.
+	static real strMul = 1.0          // direct damage
+	static real magMul = 1.0          // poison
+	static real wisMul = 1.0          // healing
+	static real sciMul = 1.0          // nova / aftereffect
+	static real resMul = 1.0          // shields we cast
+	static real sciBuff = 1.0         // stat buffs: science only, no power
+	static real magDebuff = 1.0       // shackles: magic only, no power
+	static real powerMul = 1.0        // life damage and raw power scaling
+	static real critExp = 1.0         // expected crit multiplier: 1 + 0.3 * agi/1000
+	static real wisRaw = 0            // life steal reads wisdom/1000, unscaled
+
+	// Bumped on every refresh so per-snapshot caches (Kit._arsenal, Kit._burst)
+	// cannot serve values computed before our last action changed the stats.
+	static integer version = 0
+
+	static Array<Ent> all = []
+	static Array<Ent> foes = []
+	static Array<Ent> friends = []    // allies AND us
+	static Map<integer, Ent> at = [:] // cell -> occupant
+	static Map<integer, boolean> blocked = [:]
+
+	static void refresh() {
+		State.me = getEntity()
+		State.order = getEntityTurnOrder(State.me) ?? 0
+		State.cell = getCell() ?? 0
+		State.held = getWeapon() ?? -1
+		State.tp = getTP() ?? 0
+		State.mp = getMP() ?? 0
+		State.life = getLife() ?? 0
+		State.maxLife = max(1, getTotalLife() ?? 1)
+
+		real power = 1 + (getPower() ?? 0) / 100.0
+		State.strMul = (1 + max(0, getStrength() ?? 0) / 100.0) * power
+		State.magMul = (1 + max(0, getMagic() ?? 0) / 100.0) * power
+		State.wisMul = 1 + (getWisdom() ?? 0) / 100.0
+		State.sciMul = (1 + max(0, getScience() ?? 0) / 100.0) * power
+		State.resMul = 1 + (getResistance() ?? 0) / 100.0
+		State.sciBuff = 1 + (getScience() ?? 0) / 100.0
+		State.magDebuff = 1 + max(0, getMagic() ?? 0) / 100.0
+		State.powerMul = power
+		State.critExp = 1 + 0.3 * (getAgility() ?? 0) / 1000.0
+		State.wisRaw = getWisdom() ?? 0
+		State.version++
+
+		State.all = []
+		State.foes = []
+		State.friends = []
+		State.at = [:]
+		State.blocked = [:]
+
+		Array<integer>? enemies = getAliveEnemies()
+		if (enemies != null) {
+			for (integer e in enemies) {
+				integer? on = getCell(e)
+				if (on == null) continue
+				Ent ent = new Ent(e, on, true)
+				push(State.all, ent)
+				push(State.foes, ent)
+				State.at[on] = ent
+				State.blocked[on] = true
+			}
+		}
+
+		Array<integer>? allies = getAliveAllies()
+		if (allies != null) {
+			for (integer a in allies) {
+				integer? on = getCell(a)
+				if (on == null) continue
+				Ent ent = new Ent(a, on, false)
+				push(State.all, ent)
+				push(State.friends, ent)
+				State.at[on] = ent
+				// Our own cell is not an obstacle to ourselves.
+				if (a != State.me) State.blocked[on] = true
+			}
+		}
+
+		for (Ent friend in State.friends) {
+			if (friend.id == State.me) {
+				State.dot = friend.dot
+				break;
+			}
+		}
+
+		// Second pass: an entity's output is only worth what it can deliver.
+		// Without this the AI happily spends its turn buffing strength while
+		// the enemy is twelve cells away and the buff expires before contact.
+		for (Ent e in State.all) {
+			// `envelope` is exactly this span, already paid for in the
+			// constructor — no reason to buy the two natives again.
+			integer span = e.envelope
+			integer best = 99
+			for (Ent other in State.all) {
+				if (other.hostile == e.hostile) continue
+				integer d = Board.dist(e.cell, other.cell)
+				if (d < best) best = d
+			}
+			e.engagement = best <= span ? 1.0 : Sim.IDLE
+		}
+	}
+}
+
+/*
+ * Steps 2 and 3 of the plan: simulate an item's effects, then price the
+ * resulting board.
+ *
+ * Nothing here knows the name of a single item. An effect is translated into a
+ * change to one of thirteen stats, and a stat is priced by asking what the
+ * entity's own kit does with it — so a strength buff is worth exactly the
+ * extra damage that entity's best weapon will deal over the next few turns,
+ * and re-equipping the leek re-prices everything with no code change.
+ *
+ * Two currencies, both in hit points:
+ *
+ *   defence   life, scaled by relative shield, plus absolute shield over the
+ *             hits it will absorb, plus the healing and shielding the entity
+ *             can still apply to itself
+ *   offence   the damage an entity will deal over HORIZON turns, which is
+ *             subtracted from the OTHER side's pool — a leek that hits harder
+ *             does not become harder to kill, it makes its target's life
+ *             worth less
+ *
+ * An action's score is the change it makes to ourPool / theirPool. A kill
+ * drives the denominator to the floor, so "finish them" needs no bonus
+ * constant; it is just what the ratio does.
+ */
+class Delta {
+	// entity id -> stat id -> change
+	Map<integer, Map<integer, real>> by = [:]
+
+	real get(integer id, integer stat) {
+		Map<integer, real>? row = this.by[id]
+		if (row == null) return 0.0
+		return row[stat] ?? 0.0
+	}
+
+	void add(integer id, integer stat, real v) {
+		Map<integer, real>? row = this.by[id]
+		if (row == null) {
+			Map<integer, real> fresh = [:]
+			fresh[stat] = v
+			this.by[id] = fresh
+			return;
+		}
+		row[stat] = (row[stat] ?? 0.0) + v
+	}
+
+	// Overwrite rather than accumulate. Buffs that do not carry the engine's
+	// stackable bit replace the previous cast, so pricing two shields as the
+	// sum of both overstates our defence.
+	void set(integer id, integer stat, real v) {
+		Map<integer, real>? row = this.by[id]
+		if (row == null) {
+			Map<integer, real> fresh = [:]
+			fresh[stat] = v
+			this.by[id] = fresh
+			return;
+		}
+		row[stat] = v
+	}
+}
+
+class Sim {
+	// Stat slots. Local ids, not the engine's — we only ever compare them to
+	// each other.
+	static integer S_LIFE = 0
+	static integer S_MAXLIFE = 1
+	static integer S_ABS = 2
+	static integer S_REL = 3
+	static integer S_STR = 4
+	static integer S_MAG = 5
+	static integer S_SCI = 6
+	static integer S_AGI = 7
+	static integer S_WIS = 8
+	static integer S_RES = 9
+	static integer S_TP = 10
+	static integer S_MP = 11
+	static integer S_POWER = 12
+	static integer S_NONE = -1
+
+	// How many more hits an absolute shield is expected to blunt, and how many
+	// turns a buff or a shackle is worth planning around.
+	static real HITS = 2.0
+	static real HORIZON = 4.0
+
+	/*
+	 * How long an effect is actually worth something. Ported from tagadalive's
+	 * getEffectiveDuration / durationMitigation, which get three things right
+	 * that a flat discount cannot.
+	 *
+	 * A duration is capped by how much fight is left. An effect landing on
+	 * someone who has already played this round is a turn shorter than it
+	 * claims. And value does not grow linearly with duration — the first turns
+	 * are worth full price and the tail half, because a ten-turn buff rarely
+	 * gets ten turns of use.
+	 */
+	static integer FIGHT_TURNS = 64
+	static integer FULL_TURNS = 3
+	static real TAIL = 0.5
+
+	static integer liveTurns(integer raw, Ent target) {
+		integer left = Sim.FIGHT_TURNS - (getTurn() ?? 0)
+		if (left < 0) left = 0
+		integer base = raw < 0 ? left : min(raw, left)
+		// We are always the source here. Landing something on an entity that
+		// plays before us means it takes its next turn before the first turn
+		// of the effect ever applies.
+		if (State.order > target.order) base--
+		return max(base, 0)
+	}
+
+	static real durationWorth(integer turns) {
+		if (turns <= Sim.FULL_TURNS) return turns as real
+		return Sim.FULL_TURNS + (turns - Sim.FULL_TURNS) * Sim.TAIL
+	}
+
+	// What one turn of a lasting effect is worth, so a duration of exactly
+	// FULL_TURNS prices at 1.0 and the old behaviour is the midpoint.
+	static real UNIT = 3.0
+
+	// A point of MP is worth this fraction of a point of TP.
+	static real MP_WORTH = 0.25
+
+	// What an entity's damage output counts for while it has nothing in reach.
+	// Not zero: it will close eventually, and a buff is not worthless, just
+	// premature.
+	static real IDLE = 0.15
+
+	static Delta EMPTY = new Delta()
+	static real _base = 0.0
+	static real _horizon = 4.0
+
+	/*
+	 * How much fight is actually left. A buff priced over four turns is a
+	 * steal when the poison already ticking ends the fight in two — the
+	 * shots it replaced were the only thing that could have won it. The
+	 * horizon is capped by whichever side's effective pool falls first:
+	 * committed dot is already subtracted, so what remains is the race.
+	 */
+	static void rebase() {
+		Sim._base = Sim.ratio(Sim.EMPTY)
+
+		real ourPool = 0.0
+		real theirPool = 0.0
+		real ourDps = 0.0
+		real theirDps = 0.0
+		for (Ent e in State.friends) {
+			real ehp = e.life - e.dot
+			if (ehp > 0) {
+				ourPool += ehp
+				ourDps += Sim.output(e, Sim.EMPTY)
+			}
+		}
+		for (Ent e in State.foes) {
+			real ehp = e.life - e.dot
+			if (ehp > 0) {
+				theirPool += ehp
+				theirDps += Sim.output(e, Sim.EMPTY)
+			}
+		}
+		real turns = Sim.HORIZON
+		if (ourPool > 0 && theirDps > 0) {
+			real t = ourPool / theirDps
+			if (t < turns) turns = t
+		}
+		if (theirPool > 0 && ourDps > 0) {
+			real t = theirPool / ourDps
+			if (t < turns) turns = t
+		}
+		if (turns < 1.0) turns = 1.0
+		Sim._horizon = turns
+	}
+
+	/* ---------------------------------------------------------------- pricing */
+
+	// What this entity's kit converts a turn of TP into, given stat overrides.
+	static real output(Ent e, Delta d) {
+		real tp = e.tp + d.get(e.id, Sim.S_TP) + Sim.MP_WORTH * d.get(e.id, Sim.S_MP)
+		if (tp <= 0) return 0.0
+
+		Profile p = Kit.profileOf(e.id)
+		real raw = p.dmgStr * (1 + max(0.0, e.str + d.get(e.id, Sim.S_STR)) / 100.0)
+			+ p.dmgMag * (1 + max(0.0, e.mag + d.get(e.id, Sim.S_MAG)) / 100.0)
+			+ p.dmgSci * (1 + max(0.0, e.sci + d.get(e.id, Sim.S_SCI)) / 100.0)
+			+ p.dmgFlat
+		real power = 1 + (e.power + d.get(e.id, Sim.S_POWER)) / 100.0
+		// Criticals roll on agility/1000 and multiply by 1.3.
+		real crit = 1 + 0.3 * (e.agi + d.get(e.id, Sim.S_AGI)) / 1000.0
+		return tp * raw * power * crit * e.engagement
+	}
+
+	// What this entity can still do for its own survival in a turn.
+	static real support(Ent e, Delta d) {
+		Profile p = Kit.profileOf(e.id)
+		real tp = e.tp + d.get(e.id, Sim.S_TP)
+		if (tp <= 0) return 0.0
+		return tp * (p.heal * (1 + (e.wis + d.get(e.id, Sim.S_WIS)) / 100.0)
+			+ p.shield * Sim.HITS * (1 + (e.res + d.get(e.id, Sim.S_RES)) / 100.0))
+	}
+
+	// Effective hit points, plus the survivability its own stats still buy.
+	static real defence(Ent e, Delta d) {
+		real life = e.life + d.get(e.id, Sim.S_LIFE) - e.dot
+		if (life <= 0) return 0.0
+
+		real ceiling = e.maxLife + d.get(e.id, Sim.S_MAXLIFE)
+		if (ceiling < 1) ceiling = 1.0
+		if (life > ceiling) life = ceiling
+
+		real rel = e.relShield + d.get(e.id, Sim.S_REL)
+		if (rel > 90) rel = 90.0
+		if (rel < -100) rel = -100.0
+
+		// Never name a local after a native: an `abs` here would shadow abs().
+		real flat = e.absShield + d.get(e.id, Sim.S_ABS)
+
+		real total = life * 100.0 / (100.0 - rel) + flat * Sim.HITS
+		total += (Sim.support(e, d) - Sim.support(e, Sim.EMPTY)) * Sim._horizon
+		return total
+	}
+
+	// Extra damage a side will deal because of this action, which is capital
+	// taken off the opposing pool.
+	static real pressure(Array<Ent> side, Delta d) {
+		real extra = 0.0
+		for (Ent e in side) {
+			if (e.life + d.get(e.id, Sim.S_LIFE) - e.dot <= 0) continue
+			extra += Sim.output(e, d) - Sim.output(e, Sim.EMPTY)
+		}
+		return extra * Sim._horizon
+	}
+
+	static real ratio(Delta d) {
+		real ours = 0.0
+		real theirs = 0.0
+		for (Ent e in State.friends) ours += Sim.defence(e, d)
+		for (Ent e in State.foes) theirs += Sim.defence(e, d)
+
+		theirs -= Sim.pressure(State.friends, d)
+		ours -= Sim.pressure(State.foes, d)
+
+		if (ours < 1.0) ours = 1.0
+		if (theirs < 1.0) theirs = 1.0
+		return ours / theirs
+	}
+
+	static real gain(Delta d) {
+		return Sim.ratio(d) - Sim._base
+	}
+
+	/* -------------------------------------------------------------- simulation */
+
+	/*
+	 * Apply every effect of `spec` aimed at `at`, launched from `from`.
+	 * Returns the board change, not a score — scoring is the caller's job.
+	 */
+	static Delta apply(Spec spec, integer from, integer at) {
+		Delta d = new Delta()
+		Array<integer> cells = spec.splash(from, at)
+		boolean point = spec.zone == AREA_POINT
+
+		for (integer cell in cells) {
+			Ent? victim = State.at[cell]
+			if (victim == null) continue
+			Ent hit = victim
+			// Already dead or dead to the poison already ticking: shooting it
+			// again buys nothing the ratio can see.
+			if (hit.life + d.get(hit.id, Sim.S_LIFE) - hit.dot <= 0) continue
+
+			// Area falloff is 20% per cell of Manhattan distance from the
+			// impact point, and it applies to every effect, not just damage.
+			real aoe = 1.0
+			if (!point) {
+				aoe = 1.0 - Board.dist(at, cell) * 0.2
+				if (aoe <= 0) continue
+			}
+
+			for (var row in spec.fx) {
+				if (!Sim.reaches(row[4] as integer, hit)) continue
+				Sim.resolve(d, hit, row, aoe)
+			}
+		}
+		return d
+	}
+
+	/*
+	 * The engine's filterTarget: five AND-gates, each bit must be SET for the
+	 * effect to be allowed to land on that class of entity.
+	 */
+	static boolean reaches(integer targets, Ent hit) {
+		if (hit.hostile) {
+			if ((targets & EFFECT_TARGET_ENEMIES) == 0) return false
+		} else {
+			// The engine's team test puts the caster on the ally side too: an
+			// effect needs BOTH the allies and caster bits to land on us.
+			if ((targets & EFFECT_TARGET_ALLIES) == 0) return false
+			if (hit.id == State.me && (targets & EFFECT_TARGET_CASTER) == 0) return false
+		}
+		if (hit.summoned) {
+			if ((targets & EFFECT_TARGET_SUMMONS) == 0) return false
+		} else {
+			if ((targets & EFFECT_TARGET_NON_SUMMONS) == 0) return false
+		}
+		return true
+	}
+
+	static void resolve(Delta d, Ent hit, Array<integer|real> row, real aoe) {
+		integer type = row[0] as integer
+		// The engine rolls one jet in [0,1] for the whole cast; we score the
+		// expectation, so the average of the declared range is exactly right.
+		// A critical hit multiplies every effect of the cast by 1.3, so the
+		// expected factor is 1 + 0.3 * P(crit).
+		real avg = ((row[1] as real) + (row[2] as real)) / 2.0 * State.critExp
+		integer turns = row[3] as integer
+		if (avg == 0) return;
+
+		// Damage is the one family that has to run through the shields, so it
+		// is resolved here rather than as a plain stat delta.
+		if (type == EFFECT_DAMAGE) {
+			real raw = avg * State.strMul * aoe
+			real dealt = Sim.wound(d, hit, raw, true, EROSION_DAMAGE)
+			Sim.sideEffects(d, hit, raw, dealt, true)
+			return;
+		}
+		if (type == EFFECT_LIFE_DAMAGE) {
+			real raw = avg / 100.0 * State.life * State.powerMul * aoe
+			real dealt = Sim.wound(d, hit, raw, true, EROSION_DAMAGE)
+			Sim.sideEffects(d, hit, raw, dealt, false)
+			return;
+		}
+		if (type == EFFECT_AFTEREFFECT) {
+			// Periodic like poison: one hit now, then one per turn it lasts.
+			// Science-scaled but NOT through the power multiplier, and never
+			// reduced by shields.
+			real ticks = 1 + Sim.durationWorth(max(1, Sim.liveTurns(turns, hit)))
+			Sim.wound(d, hit, avg * State.sciBuff * aoe * ticks, false, EROSION_DAMAGE)
+			return;
+		}
+		if (type == EFFECT_POISON) {
+			// Poison lands over several turns, so it is priced by how many of
+			// them we will actually collect rather than by a flat discount.
+			Sim.wound(d, hit, avg * State.magMul * aoe
+				* Sim.durationWorth(max(1, Sim.liveTurns(turns, hit))), false, EROSION_POISON)
+			return;
+		}
+		if (type == EFFECT_KILL) {
+			d.add(hit.id, Sim.S_LIFE, -(hit.life + d.get(hit.id, Sim.S_LIFE)))
+			return;
+		}
+
+		integer stat = Sim.slotOf(type)
+		if (stat == Sim.S_NONE) return;
+
+		real value = avg * aoe * Sim.scaleOf(type)
+		if (Sim.drains(type)) value = -value
+
+		if (type == EFFECT_NOVA_DAMAGE) {
+			// Nova erodes the ceiling but the engine clamps it at current
+			// life: it can never dig below what the target is still standing on.
+			real floor = hit.life + d.get(hit.id, Sim.S_LIFE)
+			real room = hit.maxLife + d.get(hit.id, Sim.S_MAXLIFE) - floor
+			if (room < 0) room = 0
+			if (-value > room) value = -room
+		}
+
+		if (stat == Sim.S_LIFE) {
+			// Healing cannot overfill.
+			real room = hit.maxLife + d.get(hit.id, Sim.S_MAXLIFE)
+				- (hit.life + d.get(hit.id, Sim.S_LIFE))
+			if (value > room) value = room
+			if (value <= 0) return;
+		} else if (stat == Sim.S_MAXLIFE && value < 0) {
+			// Nova erodes the ceiling but never past current life.
+			real room = hit.life + d.get(hit.id, Sim.S_LIFE)
+				- (hit.maxLife + d.get(hit.id, Sim.S_MAXLIFE))
+			if (value < room) value = room
+		}
+
+		// A temporary buff is worth less than a permanent one. A duration of
+		// FULL_TURNS prices at exactly 1.0, shorter ones scale down, and a
+		// long one is allowed to be worth more than one turn's worth — with
+		// the tail discounted, and capped by what is left of the fight.
+		if (turns != 0 && stat != Sim.S_LIFE && stat != Sim.S_MAXLIFE) {
+			value = value * Sim.durationWorth(Sim.liveTurns(turns, hit)) / Sim.UNIT
+		}
+
+		if (Sim.isBuff(stat) && ((row[5] as integer) & EFFECT_MODIFIER_STACKABLE) == 0) {
+			// Non-stackable buffs replace the previous cast of the same stat.
+			d.set(hit.id, stat, value)
+		} else {
+			d.add(hit.id, stat, value)
+		}
+		if (type == EFFECT_BOOST_MAX_LIFE) d.add(hit.id, Sim.S_LIFE, value)
+	}
+
+	/*
+	 * Raw damage through the shields as they stand in this simulation, then
+	 * clamped to what is left of the target. Returns what actually landed.
+	 */
+	static real wound(Delta d, Ent hit, real raw, boolean shielded, real erosion) {
+		real dealt = raw
+		if (shielded) {
+			real pct = hit.relShield + d.get(hit.id, Sim.S_REL)
+			real flat = hit.absShield + d.get(hit.id, Sim.S_ABS)
+			dealt = raw - raw * pct / 100.0 - flat
+		}
+		if (dealt <= 0) return 0.0;
+		real left = hit.life + d.get(hit.id, Sim.S_LIFE)
+		if (dealt > left) dealt = left
+		d.add(hit.id, Sim.S_LIFE, -dealt)
+
+		// Erosion. A share of every point of damage dealt is removed from the
+		// ceiling for the rest of the fight (5%, 10% for poison), so damage is
+		// worth more than its immediate subtraction: a hit now also makes every
+		// later hit cheaper to land. Ignoring it undervalues sustained damage
+		// and overvalues big single hits, which is exactly the trade a
+		// weapon-centric kit keeps facing.
+		if (erosion > 0) {
+			real ceiling = hit.maxLife + d.get(hit.id, Sim.S_MAXLIFE) - dealt * erosion
+			real alive = hit.life + d.get(hit.id, Sim.S_LIFE)
+			if (ceiling < alive) ceiling = alive
+			if (ceiling < 1) ceiling = 1.0
+			d.set(hit.id, Sim.S_MAXLIFE, ceiling - hit.maxLife)
+		}
+		return dealt
+	}
+
+	/*
+	 * The two riders every direct hit carries in the engine: life steal heals
+	 * the caster wisdom/1000 of what landed, and damage return throws back
+	 * damageReturn/100 of the RAW (pre-shield) hit. Both are priced on us
+	 * because we are always the source here.
+	 */
+	static void sideEffects(Delta d, Ent hit, real raw, real dealt, boolean steal) {
+		if (hit.id == State.me) return;
+		if (steal && dealt > 0) {
+			d.add(State.me, Sim.S_LIFE, dealt * State.wisRaw / 1000.0)
+		}
+		real reflect = raw * hit.damageReturn / 100.0
+		if (reflect > 0) d.add(State.me, Sim.S_LIFE, -reflect)
+	}
+
+	// The stats a buff or a debuff moves, as opposed to damage or healing.
+	static boolean isBuff(integer stat) {
+		return stat == Sim.S_STR || stat == Sim.S_MAG || stat == Sim.S_SCI
+			|| stat == Sim.S_AGI || stat == Sim.S_WIS || stat == Sim.S_RES
+			|| stat == Sim.S_TP || stat == Sim.S_MP || stat == Sim.S_POWER
+	}
+
+	/* ------------------------------------------------------- the effect table */
+
+	// Which stat an effect moves. Everything the engine can do to an entity is
+	// in here, so a chip nobody anticipated is still priced correctly.
+	static integer slotOf(integer type) {
+		if (type == EFFECT_HEAL || type == EFFECT_RAW_HEAL) return Sim.S_LIFE
+		if (type == EFFECT_BOOST_MAX_LIFE || type == EFFECT_NOVA_VITALITY) return Sim.S_MAXLIFE
+		if (type == EFFECT_NOVA_DAMAGE) return Sim.S_MAXLIFE
+
+		if (type == EFFECT_ABSOLUTE_SHIELD || type == EFFECT_RAW_ABSOLUTE_SHIELD) return Sim.S_ABS
+		if (type == EFFECT_ABSOLUTE_VULNERABILITY) return Sim.S_ABS
+		if (type == EFFECT_RELATIVE_SHIELD || type == EFFECT_RAW_RELATIVE_SHIELD) return Sim.S_REL
+		if (type == EFFECT_VULNERABILITY) return Sim.S_REL
+
+		if (type == EFFECT_BUFF_STRENGTH || type == EFFECT_RAW_BUFF_STRENGTH
+			|| type == EFFECT_SHACKLE_STRENGTH || type == EFFECT_RAW_SHACKLE_STRENGTH) return Sim.S_STR
+		if (type == EFFECT_RAW_BUFF_MAGIC || type == EFFECT_SHACKLE_MAGIC) return Sim.S_MAG
+		if (type == EFFECT_RAW_BUFF_SCIENCE) return Sim.S_SCI
+		if (type == EFFECT_BUFF_AGILITY || type == EFFECT_RAW_BUFF_AGILITY
+			|| type == EFFECT_SHACKLE_AGILITY) return Sim.S_AGI
+		if (type == EFFECT_BUFF_WISDOM || type == EFFECT_RAW_BUFF_WISDOM
+			|| type == EFFECT_SHACKLE_WISDOM) return Sim.S_WIS
+		if (type == EFFECT_BUFF_RESISTANCE || type == EFFECT_RAW_BUFF_RESISTANCE) return Sim.S_RES
+		if (type == EFFECT_BUFF_TP || type == EFFECT_RAW_BUFF_TP
+			|| type == EFFECT_SHACKLE_TP) return Sim.S_TP
+		if (type == EFFECT_BUFF_MP || type == EFFECT_RAW_BUFF_MP
+			|| type == EFFECT_SHACKLE_MP) return Sim.S_MP
+		if (type == EFFECT_RAW_BUFF_POWER) return Sim.S_POWER
+
+		return Sim.S_NONE
+	}
+
+	// Shackles, vulnerabilities and nova take away what their counterpart gives.
+	static boolean drains(integer type) {
+		return type == EFFECT_SHACKLE_STRENGTH
+			|| type == EFFECT_RAW_SHACKLE_STRENGTH
+			|| type == EFFECT_SHACKLE_MAGIC
+			|| type == EFFECT_SHACKLE_AGILITY
+			|| type == EFFECT_SHACKLE_WISDOM
+			|| type == EFFECT_SHACKLE_TP
+			|| type == EFFECT_SHACKLE_MP
+			|| type == EFFECT_VULNERABILITY
+			|| type == EFFECT_ABSOLUTE_VULNERABILITY
+			|| type == EFFECT_NOVA_DAMAGE
+	}
+
+	/*
+	 * The caster's own stats scale most effects. The "raw" family is the
+	 * exception — it is exactly the value printed on the item.
+	 */
+	static real scaleOf(integer type) {
+		if (type == EFFECT_HEAL) return State.wisMul
+		if (type == EFFECT_ABSOLUTE_SHIELD || type == EFFECT_RELATIVE_SHIELD) return State.resMul
+		if (type == EFFECT_NOVA_DAMAGE) return State.sciMul
+		// Stat buffs and vitality scale on science ALONE — the engine never
+		// multiplies them by power, and shackles scale on magic alone.
+		if (type == EFFECT_NOVA_VITALITY || type == EFFECT_AFTEREFFECT) return State.sciBuff
+		if (type == EFFECT_BOOST_MAX_LIFE) return State.wisMul
+		if (type == EFFECT_BUFF_STRENGTH || type == EFFECT_BUFF_AGILITY
+			|| type == EFFECT_BUFF_WISDOM || type == EFFECT_BUFF_RESISTANCE
+			|| type == EFFECT_BUFF_TP || type == EFFECT_BUFF_MP) return State.sciBuff
+		if (type == EFFECT_SHACKLE_STRENGTH || type == EFFECT_SHACKLE_MAGIC
+			|| type == EFFECT_SHACKLE_AGILITY || type == EFFECT_SHACKLE_WISDOM
+			|| type == EFFECT_SHACKLE_TP || type == EFFECT_SHACKLE_MP) return State.magDebuff
+		return 1.0
+	}
+}
+
+/*
+ * Steps 1 and 4: enumerate every action, then try to play them best-first.
+ *
+ * An action is "use this item, aimed at this cell". It carries no position of
+ * its own — where we have to stand is worked out only when we actually try to
+ * play it, which is what keeps generation cheap enough to redo after every
+ * single action.
+ */
+class Shot {
+	Spec spec
+	integer at            // impact cell
+	real score            // change in the capital ratio
+	real rate             // that change per TP spent
+	boolean tried = false
+
+	/*
+	 * Value per point of TP — plus the cooldown, tagadalive's opportunity cost.
+	 * Spending a chip that then sits idle for six turns is not the same deal as
+	 * spending one we can cast again immediately, even at identical TP, and
+	 * ranking on TP alone cannot see the difference.
+	 */
+	constructor(Spec spec, integer at, real score, integer cost) {
+		this.spec = spec
+		this.at = at
+		this.score = score
+		this.rate = score / max(1, cost + spec.cool)
+	}
+}
+
+class Plan {
+	// Flip on to see every action the AI weighs and plays.
+	static boolean TRACE = false
+
+	/*
+	 * Every item crossed with every entity on the board — including ourselves
+	 * and our allies, because an area weapon aimed at an enemy standing next
+	 * to us is exactly the mistake this AI has to be able to see coming.
+	 */
+	static Array<Shot> generate() {
+		Array<Shot> shots = []
+		for (Spec spec in Kit.all) {
+			if (spec.isSummon || !spec.ready()) continue
+			integer cost = spec.realCost(State.held)
+			if (cost > State.tp) continue
+
+			for (integer at in Plan.aims(spec)) {
+				// A weapon can never be aimed at the cell you stand on, and a
+				// chip can never be aimed into a wall.
+				if (spec.isGun && at == State.cell) continue
+				if (!spec.isGun && Board.solid[at]) continue
+				// Cheap reject before simulating: nothing in the kit can be
+				// fired further than its own max range from anywhere we could
+				// walk to this turn.
+				if (Board.dist(State.cell, at) - State.mp > spec.maxRange) continue
+
+				Delta d = Sim.apply(spec, State.cell, at)
+				real score = Sim.gain(d)
+				// A gun hit is the biggest single packet this kit can deliver
+				// and the sim prices it no differently from a chip that happens
+				// to roll the same number — so shots that move the fight get
+				// the tie-break they earn.
+				if (spec.isGun) score = score * 2.0
+				// Desperation pricing: when what can land on us this turn is a
+				// real slice of what we have left, keeping us standing beats
+				// any damage we could deal — the fight is already lost if the
+				// burst connects. Scaled by threat over life so a chip of
+				// armor early is not worth a wasted turn, but a heal at the
+				// edge is worth several shots.
+				if (spec.canMend) {
+					real threat = Field.peril(State.cell)
+					if (threat > 0) {
+						real panic = threat / max(1.0, State.life)
+						if (panic > 2.0) panic = 2.0
+						score = score * (1.0 + panic)
+					}
+				}
+				if (score <= 0) continue
+				push(shots, new Shot(spec, at, score, cost))
+			}
+
+			// A support item with a minimum range cannot be aimed at our own
+			// feet, so aiming only at entities makes it unusable. Offer it the
+			// nearest legal empty cells instead and let the area do the work —
+			// that is the only way a chip like drip ever heals us.
+			if (spec.canMend && spec.minRange > 0) {
+				for (integer spot in Plan.nearby(spec.minRange)) {
+					if (State.at[spot] != null) continue
+					Delta d = Sim.apply(spec, State.cell, spot)
+					real score = Sim.gain(d)
+					if (score <= 0) continue
+					push(shots, new Shot(spec, spot, score, cost))
+				}
+			}
+		}
+		return shots
+	}
+
+	/*
+	 * Every cell worth aiming this item at.
+	 *
+	 * The cells entities stand on are only the obvious ones. For anything with
+	 * an area, the cell BETWEEN two enemies is the one that matters, and no
+	 * amount of aiming at entities will ever find it.
+	 *
+	 * Rather than tabulate the radius of all fifteen area shapes, ask the
+	 * engine the question it already answers: which cells does a blast aimed at
+	 * this entity cover? For every symmetric shape that set is exactly the set
+	 * of cells whose blast would cover the entity — the candidates we want —
+	 * and taking the union over entities gives the overlaps for free.
+	 *
+	 * The nice property is that it costs nothing when it buys nothing: for a
+	 * point item `splash` short-circuits to the entity's own cell without
+	 * touching a native, so a kit with no area weapon generates exactly the
+	 * list it generated before.
+	 *
+	 * Direction-dependent shapes (a laser) are approximated by this, which is
+	 * safe rather than exact: a candidate the engine disagrees with simply
+	 * fails `legal` or `canUseWeaponOnCell` and the turn moves on.
+	 */
+	static Array<integer> aims(Spec spec) {
+		Array<integer> out = []
+		Map<integer, boolean> seen = [:]
+		for (Ent target in State.all) {
+			for (integer cell in spec.splash(State.cell, target.cell)) {
+				if (seen[cell] != null) continue
+				seen[cell] = true
+				push(out, cell)
+			}
+		}
+		return out
+	}
+
+	// The eight cells exactly `d` away from us along the axes and diagonals.
+	static Array<integer> nearby(integer d) {
+		Array<integer> out = []
+		integer x = Board.px[State.cell]
+		integer y = Board.py[State.cell]
+		integer h = d / 2
+		Plan._spot(out, x + d, y)
+		Plan._spot(out, x - d, y)
+		Plan._spot(out, x, y + d)
+		Plan._spot(out, x, y - d)
+		Plan._spot(out, x + h, y + (d - h))
+		Plan._spot(out, x + h, y - (d - h))
+		Plan._spot(out, x - h, y + (d - h))
+		Plan._spot(out, x - h, y - (d - h))
+		return out
+	}
+
+	static void _spot(Array<integer> out, integer x, integer y) {
+		integer? cell = getCellFromXY(x, y)
+		if (cell == null) return;
+		if (Board.solid[cell]) return;
+		push(out, cell)
+	}
+
+	// Best remaining action by value per TP. A linear scan beats sorting here:
+	// the list is short and we usually only ever want the first few.
+	static Shot? best(Array<Shot> shots) {
+		Shot? pick = null
+		real top = 0.0
+		for (Shot s in shots) {
+			if (s.tried) continue
+			if (pick == null || s.rate > top) {
+				pick = s
+				top = s.rate
+			}
+		}
+		return pick
+	}
+
+	/*
+	 * Walk to the cheapest cell this shot can be taken from, then take it.
+	 * Board.order is BFS order, so the first legal cell in it is also the one
+	 * that leaves the most MP for the retreat.
+	 *
+	 * That last sentence is load-bearing, and three measurements say so. Making
+	 * this step danger-aware — which it plainly is not, and which looks like an
+	 * obvious gap — was tried in full and every version was worse or useless
+	 * (800 fights each, C10/C11):
+	 *
+	 *   safest legal cell + decline shots that cost more danger than they buy
+	 *       21.9%  — catastrophic
+	 *   safest legal cell, no declining
+	 *       30.9%  — still catastrophic
+	 *   cheapest cell, danger only breaking ties between equal-cost cells
+	 *       49.6%  — neutral, so not worth the code
+	 *
+	 * Two reasons it fails. Peril is not a cost of FIRING: the enemy closes on
+	 * us whether or not we shoot, so hanging back never avoids the damage, it
+	 * only forgoes dealing any — danger buys reach, which is the trade
+	 * `Field.score` already makes against firepower, and charging it again here
+	 * double-counts. And `Brain` fires up to twelve times a turn, so walking to
+	 * a safer cell for the first shot spends the MP the later ones needed to
+	 * reach at all; damage dealt fell from 340 to 282 on exactly that.
+	 *
+	 * The place to spend effort is C11 done properly — a real MP reserve — not
+	 * making this function clever.
+	 */
+	static boolean fire(Shot shot) {
+		if (Plan.TRACE) {
+			debug('try ' + shot.spec.label + ' -> ' + shot.at
+				+ ' score ' + shot.score + ' rate ' + shot.rate)
+		}
+		Board.walk(State.cell, State.mp, State.blocked)
+
+		integer stand = -1
+		for (integer cell in Board.order) {
+			if (Plan.legal(cell, shot)) {
+				stand = cell
+				break
+			}
+		}
+		if (stand < 0) return false
+
+		if (stand != State.cell) {
+			moveTowardCell(stand, Board.cost[stand] ?? State.mp)
+			if ((getCell() ?? -1) != stand) return false
+		}
+
+		if (shot.spec.isGun) {
+			if (State.held != shot.spec.id) {
+				setWeapon(shot.spec.id)
+				State.held = shot.spec.id
+			}
+			if (!(canUseWeaponOnCell(shot.spec.id, shot.at) ?? false)) return false
+			return (useWeaponOnCell(shot.at) ?? 0) > 0
+		}
+
+		if (!(canUseChipOnCell(shot.spec.id, shot.at) ?? false)) return false
+		return (useChipOnCell(shot.spec.id, shot.at) ?? 0) > 0
+	}
+
+	// Everything the engine checks in verifyRange + verifyLoS, done by hand
+	// because the natives that answer it (getCellsToUseWeapon, 25834 ops)
+	// would eat the turn.
+	static boolean legal(integer from, Shot shot) {
+		Spec spec = shot.spec
+		if (spec.isGun && from == shot.at) return false
+		if (!spec.isGun && Board.solid[shot.at]) return false
+
+		integer d = Board.dist(from, shot.at)
+		if (d < spec.minRange || d > spec.maxRange) return false
+		if (!Board.aimable(spec.launch, from, shot.at)) return false
+		if (spec.needSight && !(lineOfSight(from, shot.at) ?? false)) return false
+		return true
+	}
+}
+
+/*
+ * Step 6: where to stand once there is nothing left to shoot.
+ *
+ * The plan called for a score field over the whole board with a preferred
+ * standoff band and an obstacle-shadow heuristic for cover. With 4 MP the
+ * reachable set is only ~40 cells, which is small enough to skip the
+ * heuristic entirely and ask the engine directly whether an enemy can see
+ * each candidate — the exact answer, for 31 operations a pair.
+ *
+ * Both halves of the trade are measured in hit points, and measured the same
+ * way: fill an entity's TP budget with the best of whatever it owns that
+ * reaches, and read off the damage. Ours is what we could deal from a cell,
+ * theirs is what could be dealt to us there, and a cell is worth the
+ * difference. That is why the trade has no tuned weight left in it at all: the
+ * one term that remains — what a hit point taken costs relative to a hit point
+ * dealt — is read off the two life pools, where before there were a firepower
+ * weight and a threat weight in units of nothing, balanced against each other
+ * by hand.
+ *
+ * Measuring firepower as damage rather than as a count of items that reach
+ * earns its keep twice over: a cell at range 10 where only spark reaches
+ * scores far below one at range 5 where the shotgun comes online, and a cell
+ * where three weak items reach no longer outscores one where the single item
+ * we could actually afford to fire twice does.
+ *
+ * The subtle part is that every item in this kit needs line of sight, and the
+ * engine's sight test is symmetric — so cover and a firing lane are the same
+ * lane. A hiding spot is therefore a real local optimum: stepping out of it
+ * gives up the cover bonus AND takes on the threat penalty, a cliff that no
+ * sane per-cell approach gradient outweighs. Hence `advance()`: when nothing
+ * on the whole reachable set can shoot, cover is worth nothing and closing the
+ * distance is the only move that changes the fight.
+ */
+class Field {
+	// What one hit point taken costs us, in hit points dealt.
+	//
+	// Derived, not tuned: trading hit point for hit point is only a fair deal
+	// against something our own size, so this is simply how much bigger their
+	// pool is than ours. Re-stat the leek, or meet something twice our weight,
+	// and the AI turns cautious on its own with nothing to edit.
+	static real risk = 1.0
+
+	// Both of these have to be current before anything asks about danger, and
+	// the firing step asks long before repositioning does — so Brain refreshes
+	// them at the top of every round rather than Field doing it on the way in.
+	static void gauge() {
+		real ours = 0.0
+		for (Ent e in State.friends) ours += e.maxLife
+		real theirs = 0.0
+		for (Ent e in State.foes) theirs += e.maxLife
+		if (ours < 1.0) ours = 1.0
+
+		real r = theirs / ours
+		// Clamped: a summon war or a nearly-dead opponent should not talk us
+		// into either suicide or total paralysis.
+		if (r < 0.5) r = 0.5
+		if (r > 3.0) r = 3.0
+		Field.risk = r * Field.winning()
+	}
+
+	/*
+	 * How far ahead or behind we are right now, on tagadalive's curve: current
+	 * life AND head count, averaged, mapped to 0.5 when comfortably ahead and
+	 * 1.5 when losing. The structural term above says how our BUILD compares;
+	 * this says how the fight is actually going.
+	 *
+	 * It replaces a hand-rolled 1 + 2*(1 - lifeRatio), which reached 3.0 at
+	 * death's door and made the AI stop fighting exactly when trading was the
+	 * only thing left that could win.
+	 */
+	static real winning() {
+		real ourLife = 0.0
+		integer ourCount = 0
+		for (Ent e in State.friends) {
+			ourLife += e.life
+			ourCount++
+		}
+		real theirLife = 0.0
+		integer theirCount = 0
+		for (Ent e in State.foes) {
+			theirLife += e.life
+			theirCount++
+		}
+
+		real byLife = theirLife > 0 ? ourLife / theirLife : 1.0
+		real byHead = theirCount > 0 ? (ourCount as real) / theirCount : 1.0
+		real m = 1.5 - 0.5 * (byLife + byHead) / 2.0
+		if (m < 0.5) m = 0.5
+		if (m > 1.5) m = 1.5
+		return m
+	}
+
+	// How much of a foe's burst survives a broken line of sight. Not zero — it
+	// has movement, and most of what it needs is one step sideways.
+	static real COVER = 0.22
+
+	// tagadalive's CANDIE_MODIFIER: how much worse a cell that can kill us is
+	// than the same damage spread over cells that cannot.
+	static real LETHAL = 5.0
+
+	// Turn order decides who shoots first every round. A foe acting after us
+	// eats our whole turn before it can fire — it may not survive to shoot —
+	// while one acting before us always gets the first hit. Same burst, two
+	// different prices.
+	static real AFTER_US = 0.75
+
+	static real W_APPROACH = 40.0
+	static real W_HIDE = 50.0        // approach tie-break only, own scale
+	static real W_ALLY = 6.0
+	static integer ALLY_SPAN = 8
+
+	static void reposition() {
+		if (State.mp <= 0) return;
+		if (count(State.foes) == 0) return;
+
+		Board.walk(State.cell, State.mp, State.blocked)
+
+		integer target = State.cell
+		real top = -1000000.0
+		boolean armed = false
+
+		for (integer cell in Board.order) {
+			real pw = Field.power(cell)
+			if (pw > 0) armed = true
+			real s = Field.score(cell, pw)
+			if (s > top) {
+				top = s
+				target = cell
+			}
+		}
+
+		if (!armed) {
+			Field.advance()
+			return;
+		}
+		if (target != State.cell) moveTowardCell(target, Board.cost[target] ?? State.mp)
+	}
+
+	/*
+	 * Where each foe could actually be standing when it shoots.
+	 *
+	 * The old model let an enemy close `move` cells in a straight line through
+	 * anything, so a foe four cells away in Manhattan but twelve by path was
+	 * priced as if it were on top of us. That made real cover look worthless
+	 * and had us running from threats that could not arrive.
+	 */
+	static Map<integer, Array<integer>> _stand = [:]
+	static integer _surveyTurn = -1
+	static integer _surveyFoes = -1
+
+	// Enemies do not move while we are taking our turn, so their reachable sets
+	// are a fact of the turn, not of the moment. Recomputed only when the turn
+	// changes or somebody dies.
+	static void survey() {
+		integer turn = getTurn() ?? 0
+		integer heads = count(State.foes)
+		if (Field._surveyTurn == turn && Field._surveyFoes == heads) return;
+		Field._surveyTurn = turn
+		Field._surveyFoes = heads
+
+		Field._stand = [:]
+		Field._peril = [:]
+		for (Ent foe in State.foes) {
+			Field._stand[foe.id] = Board.reach(foe.cell, foe.move, State.blocked)
+		}
+	}
+
+	/*
+	 * Risk-weighted damage that could land on `cell` before we act again.
+	 *
+	 * Split out of score() so the firing step can ask "how dangerous is it to
+	 * stand here" without also being told how good the cell is for shooting
+	 * NEXT turn — and so the two steps can never disagree about what danger
+	 * means. Cached per turn for the same reason survey() is.
+	 */
+	static Map<integer, real> _peril = [:]
+
+	static real peril(integer cell) {
+		real? seen = Field._peril[cell]
+		if (seen != null) return seen
+
+		real incoming = 0.0
+		for (Ent foe in State.foes) {
+			// Price it from the closest cell its own legs can actually get it
+			// to, not from where it happens to stand now.
+			Array<integer>? stands = Field._stand[foe.id]
+			integer from = stands == null ? foe.cell : Board.closest(stands, cell)
+			if (from < 0) from = foe.cell
+
+			real burst = Kit.burstAt(foe.id, max(1, Board.dist(from, cell)))
+			if (burst <= 0) continue
+			if (!(lineOfSight(from, cell) ?? true)) burst = burst * Field.COVER
+			if (foe.order > State.order) burst = burst * Field.AFTER_US
+			incoming += burst
+		}
+
+		real cost = Field.risk * incoming
+		// Dying is not a linear amount of bad. A cell where what can land on us
+		// exceeds what we have left is in a different category from one that
+		// merely hurts, and no linear risk term says so.
+		if (incoming > 0 && incoming >= State.life - State.dot) {
+			cost += Field.risk * incoming * (Field.LETHAL - 1.0)
+		}
+
+		Field._peril[cell] = cost
+		return cost
+	}
+
+	static real score(integer cell, real pw) {
+		// Cover is worth more than the raw trade says: a cell the enemy cannot
+		// see buys the whole next turn, not just the damage it would have done.
+		real total = pw - Field.peril(cell) * 1.25
+
+		for (Ent friend in State.friends) {
+			if (friend.id == State.me) continue
+			integer d = Board.dist(cell, friend.cell)
+			if (d < Field.ALLY_SPAN) total += Field.W_ALLY * (Field.ALLY_SPAN - d)
+		}
+
+		return total
+	}
+
+	/*
+	 * Nothing in reach from anywhere we can walk: close the gap. Sitting safe
+	 * behind a wall we can never shoot past is exactly how a fight becomes a
+	 * 65-turn draw, so cover here is a tie-breaker among cells that all make
+	 * progress, never a reason to stand still.
+	 *
+	 * The last resort hands the move to the engine's own pathfinder. Manhattan
+	 * distance is obstacle blind, so in a pocket every reachable cell measures
+	 * no closer than the one we stand on and the AI re-picks its own cell
+	 * forever; escaping means walking around the wall, which looks like moving
+	 * backwards. moveToward costs 2500 operations and is only reached when the
+	 * turn had nothing better to do anyway.
+	 */
+	/*
+	 * True walking distance to the nearest foe, computed once per advance.
+	 * Manhattan distance is obstacle blind: around a wall it reports a gap
+	 * that no path can close, so the AI re-picks cells that look closer and
+	 * never actually arrive. A multi-source BFS over the walkable grid gives
+	 * the distance the legs will really have to cover.
+	 */
+	static Map<integer, integer> _foeField = [:]
+
+	static void foeField() {
+		Field._foeField = [:]
+		Array<integer> frontier = []
+		for (Ent foe in State.foes) {
+			if (Field._foeField[foe.cell] == null) {
+				Field._foeField[foe.cell] = 0
+				push(frontier, foe.cell)
+			}
+		}
+		integer step = 0
+		while (count(frontier) > 0) {
+			step++
+			Array<integer> next = []
+			for (integer c in frontier) {
+				for (integer n in Board.nb[c]) {
+					if (Field._foeField[n] != null) continue
+					Field._foeField[n] = step
+					push(next, n)
+				}
+			}
+			frontier = next
+		}
+	}
+
+	static void advance() {
+		Ent? nearest = null
+		integer here = 999
+		Field.foeField()
+		for (Ent foe in State.foes) {
+			integer d = Board.dist(State.cell, foe.cell)
+			if (d < here) {
+				here = d
+				nearest = foe
+			}
+		}
+		if (nearest == null) return;
+		integer herePath = Field._foeField[State.cell] ?? here
+
+		// Among the cells that genuinely close the gap, take the one the fewest
+		// enemies can see. Walking up in the open hands them a free turn of
+		// shooting before we are close enough to answer.
+		integer target = -1
+		real top = -1000000.0
+		for (integer cell in Board.order) {
+			integer gap = Field._foeField[cell] ?? 99
+			if (gap >= herePath) continue
+
+			real s = -Field.W_APPROACH * gap
+			for (Ent foe in State.foes) {
+				// Hiding only pays when the foe could actually hurt us from
+				// there. A burst of zero means nothing it owns reaches this
+				// cell, and breaking line of sight to it is a free detour.
+				integer d = Board.dist(foe.cell, cell)
+				if (Kit.burstAt(foe.id, d) <= 0) continue
+				if (!(lineOfSight(foe.cell, cell) ?? true)) s += Field.W_HIDE
+			}
+			if (s > top) {
+				top = s
+				target = cell
+			}
+		}
+
+		if (target < 0) {
+			moveToward(nearest.id, State.mp)
+			return;
+		}
+		moveTowardCell(target, Board.cost[target] ?? State.mp)
+	}
+
+	/*
+	 * Damage we could actually deal from `cell` next turn: a full TP budget
+	 * spent greedily on whichever of our items can be aimed at something from
+	 * here. TP and per-turn use counts will have reset by then, so a fresh
+	 * budget is the honest one.
+	 *
+	 * Unlike the threat term this checks launch geometry, and it matters more
+	 * than it sounds: the heaviest weapon in this kit fires along the axes
+	 * only, so half the cells at the right range cannot use it at all and the
+	 * old measure could not tell them apart.
+	 */
+	static real power(integer cell) {
+		integer tp = getTotalTP() ?? State.tp
+		real total = 0.0
+		for (Shell s in Kit.arsenalOf(State.me)) {
+			if (tp < s.cost) continue
+
+			boolean reaches = false
+			for (Ent foe in State.foes) {
+				integer d = Board.dist(cell, foe.cell)
+				if (d < s.lo || d > s.hi) continue
+				if (!Board.aimable(s.launch, cell, foe.cell)) continue
+				if (s.sight && !(lineOfSight(cell, foe.cell) ?? false)) continue
+				reaches = true
+				break
+			}
+			if (!reaches) continue
+
+			integer shots = floor(tp / s.cost)
+			if (s.uses >= 0 && shots > s.uses) shots = s.uses
+			if (shots <= 0) continue
+			total += shots * s.dmg
+			tp -= shots * s.cost
+		}
+		return total
+	}
+}
+
+/*
+ * Summons.
+ *
+ * A summon chip fired through useChipOnCell spawns its bulb with a NULL AI:
+ * the engine logs BULB_WITHOUT_AI and the creature stands there doing
+ * nothing until it dies — pure waste of the chip's TP. The only way to get
+ * a bulb that acts is summon(), which takes a function the engine replays
+ * on the bulb's own turn, with every entity getter pointed at the bulb.
+ *
+ * rgbBulb() is deliberately tiny: the bulb's operation count is charged to
+ * OUR turn budget, so it does one cheap useful thing — patch up whoever on
+ * the team is hurt worst — and nothing else.
+ */
+function rgbBulb() {
+	integer heal = -1
+	integer hit = -1
+	integer hitPow = 0
+	Array<integer>? chips = getChips()
+	if (chips != null) {
+		for (integer c in chips) {
+			Array<Array<integer|real>>? fx = getChipEffects(c)
+			if (fx == null) continue
+			for (var row in fx) {
+				integer t = row[0] as integer
+				if (t == EFFECT_HEAL && heal < 0) heal = c
+				if ((t == EFFECT_DAMAGE || t == EFFECT_LIFE_DAMAGE)
+					&& (row[1] as integer) > hitPow) {
+					hitPow = row[1] as integer
+					hit = c
+				}
+			}
+		}
+	}
+	// First job: patch up whoever on the team is hurt worst.
+	if (heal >= 0) {
+		integer best = -1
+		real worst = 0.6
+		Array<integer>? allies = getAliveAllies()
+		if (allies != null) {
+			for (integer a in allies) {
+				real r = ((getLife(a) ?? 0) as real) / max(1.0, (getTotalLife(a) ?? 1) as real)
+				if (r < worst) {
+					worst = r
+					best = a
+				}
+			}
+		}
+		if (best >= 0) {
+			integer? bc = getCell(best)
+			if (bc != null && (canUseChipOnCell(heal, bc) ?? false)) {
+				useChipOnCell(heal, bc)
+			}
+		}
+	}
+
+	// Second job: shoot the closest enemy with the hardest chip we have,
+	// then close on them — a bulb that never walks is just a HP piñata.
+	integer? mine = getCell()
+	integer bestCell = -1
+	integer bestD = 999
+	Array<integer>? foes = getAliveEnemies()
+	if (mine != null && foes != null) {
+		for (integer e in foes) {
+			integer? ec = getCell(e)
+			if (ec == null) continue
+			integer d = getCellDistance(mine, ec)
+			if (d < bestD) {
+				bestD = d
+				bestCell = ec
+			}
+		}
+	}
+	if (bestCell >= 0) {
+		if (hit >= 0 && (canUseChipOnCell(hit, bestCell) ?? false)) {
+			useChipOnCell(hit, bestCell)
+		} else {
+			moveTowardCell(bestCell, getMP() ?? 0)
+		}
+	}
+}
+
+class Bulbs {
+	// Last turn we already tried to summon on; the decision is once per turn.
+	static integer _turn = -1
+
+	/*
+	 * Called once per turn from Brain, after the board is surveyed. Does
+	 * nothing unless every condition is met: a summon chip is off cooldown,
+	 * we can afford its TP without gutting this turn's damage, and no summon
+	 * of ours is still standing.
+	 */
+	static void maybe() {
+		integer t = getTurn() ?? 0
+		if (t == Bulbs._turn) return;
+		Bulbs._turn = t
+
+		Spec? spec = null
+		for (Spec s in Kit.all) {
+			if (!s.isGun && s.isSummon) {
+				spec = s
+				break
+			}
+		}
+		if (spec == null || !spec.ready()) return;
+		if (State.tp < spec.cost + 4) return;
+
+		for (Ent friend in State.friends) {
+			if (friend.summoned) return;
+		}
+
+		// Cheapest safe cell in range: the bulb should not land in the open
+		// in front of the enemy's guns.
+		integer best = -1
+		real bestPeril = 0.0
+		for (integer c = 0; c < Board.CELLS; c++) {
+			if (Board.solid[c]) continue
+			integer d = Board.dist(State.cell, c)
+			if (d < spec.minRange || d > spec.maxRange) continue
+			if (State.at[c] != null) continue
+			real p = Field.peril(c)
+			if (best < 0 || p < bestPeril) {
+				best = c
+				bestPeril = p
+			}
+		}
+		if (best < 0) return;
+
+		if ((summon(spec.id, best, rgbBulb) ?? 0) > 0) {
+			// The summon charged its TP and occupies a cell; keep the turn's
+			// snapshot honest so Plan does not overspend what is left.
+			State.tp = getTP() ?? State.tp
+			State.blocked[best] = true
+		}
+	}
+}
+
+/*
+ * The turn.
+ *
+ *   1. generate every possible action
+ *   2. simulate its effects
+ *   3. score it
+ *   4. play them best-first until one lands
+ *   5. if something landed, start over — the board has changed
+ *   6. reposition
+ *
+ * Re-generating from scratch after every action is what removes the need for
+ * any lookahead: a kill, a spent cooldown or a fresh shield all show up in the
+ * next round's scores for free.
+ */
+class Brain {
+	// Stop searching well short of the ceiling. Everything after this point
+	// still has to move and fire, and blowing the budget forfeits the turn.
+	static real SAFETY = 0.70
+
+	static integer ROUNDS = 24       // hard stop; the op ceiling is the real guard
+	static integer TRIES = 40        // alternatives per round; unreachable shots must not end the turn
+
+	static void play() {
+		Board.init()
+		Kit.init()
+
+		integer ceiling = (getMaxOperations() * Brain.SAFETY) as integer
+
+		for (integer round = 0; round < Brain.ROUNDS; round++) {
+			if (getOperations() > ceiling) break
+
+			State.refresh()
+			if (count(State.foes) == 0) break
+			if (State.tp <= 0) break
+			Sim.rebase()
+			// Danger has to be current before the firing step consults it, and
+			// the firing step runs long before repositioning does.
+			Field.gauge()
+			Field.survey()
+			if (round == 0) Bulbs.maybe()
+
+			Array<Shot> shots = Plan.generate()
+			if (count(shots) == 0) break
+
+			boolean acted = false
+			for (integer attempt = 0; attempt < Brain.TRIES; attempt++) {
+				if (getOperations() >= ceiling) break
+				Shot? pick = Plan.best(shots)
+				if (pick == null) break
+				pick.tried = true
+				if (Plan.fire(pick)) {
+					acted = true
+					break
+				}
+			}
+			if (!acted) break
+		}
+
+		State.refresh()
+		Field.gauge()
+		Field.survey()
+		if (getOperations() < ceiling) Field.reposition()
+	}
+}
+
+
+
+Brain.play()
+
+debug('turn ' + getTurn() + ' ops ' + getOperations() + '/' + getMaxOperations())
