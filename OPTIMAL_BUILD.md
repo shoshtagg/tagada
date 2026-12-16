@@ -28,3 +28,7 @@ Chaque configuration rencontre les six profils difficiles sur les mêmes douze g
 - Le propulseur était fabricable avec 10 écrous, 1 feuille de poireau, 1 plaque métallique et 1 clé. Le coût en ressources est irréversible. Aucun avantage observé ici.
 
 Au niveau 97, le refroidissement liquide donne 27/72. Au niveau 103, la plaque d’amazonite atteint 36/72. Au niveau 106, la carte mère 2 donne 32/72. Ces projections isolent les bonus sur le profil 94. Au niveau 114, retester Antidote déjà en réserve. Les résultats actuels ne justifient aucun achat ni réinitialisation. La grille ne couvre pas toutes les répartitions de capital.
+
+## Essai de reprise
+
+Sur les neuf profils poison et six cartes par profil, la tactique combinée avec Solidification gagne 16/54. La substitution des Bottes (14) donne 12/54, et Libération (34) donne 16/54. Libération n’est pas pilotée par une routine de dissipation dédiée. Ces résultats ne justifient pas de retirer Solidification. Aucun objet consommé.

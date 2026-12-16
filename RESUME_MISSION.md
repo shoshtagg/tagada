@@ -9,3 +9,5 @@ Le dernier duel perdu contre le poison a déclenché l’arrêt. Tester la géom
 ## Expériences de reprise
 
 Le laboratoire de déplacement est dans `src/tools/spacing.py`. La variante both (ce98e366) a perdu face à Betalpha sur 100512 alors que le Champion gagnait. La variante select (cdc72318) classe les adversaires avant de modifier les priorités. Les contrôles portent sur les campagnes 100301, 100401, 100701 et 100801. Les fichiers privés `.cache/spacing-*.jsonl` conservent les observations. Le fichier `tests/ultimate/unseen.json` contient 24 profils dédupliqués par caractéristiques et équipement.
+
+Le Challenger select a gagné 85/270 contre 56/270 en validation spécialisée, sans recul par profil, puis 6/6 contre les Experts sur 100512. Le filtre de promotion est passé pour cette spécialité. La dernière vérification de non-régression est la campagne 100801. Le script de Potager enregistre maintenant les relectures privées et contrôle les journaux d’opérations. Les données brutes restent dans `.cache/garden/`.

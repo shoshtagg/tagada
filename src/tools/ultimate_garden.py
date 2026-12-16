@@ -3,12 +3,28 @@
 import argparse
 import json
 import os
+import re
 import secrets
 import time
 
 from src.common import LeekWarsAPI, load_credentials
 from src.tools.ultimate import ROOT
 from src.tools.ultimate_history import measures
+
+
+def diagnostics(logs, owner):
+    entries = [e for bucket in logs.get(str(owner), {}).values() for e in bucket]
+    peaks = [
+        int(a) / int(b)
+        for e in entries
+        if len(e) >= 3
+        for a, b in re.findall(r"ops (\d+)/(\d+)", str(e[2]))
+        if int(b) > 0
+    ]
+    return {
+        "peak": max(peaks, default=None),
+        "errors": sum(e[1] in (3, 8) for e in entries if len(e) > 1),
+    }
 
 
 def main():
@@ -87,11 +103,29 @@ def main():
             x for x in data["leeks"] if x["type"] == 0 and x["farmer"] == farmer["id"]
         )
         won = fight["winner"] == me["team"]
-        row = dict(won=won, winner=fight["winner"], seed=fight["seed"], stats=stats)
+        # Save a local replay even if the separate diagnostics request fails.
+        replay = {k: fight[k] for k in ("data", "winner", "seed")}
+        (root / f"{fid}.replay.json").write_text(json.dumps(replay))
+        diag = diagnostics(get("fight/get-logs/" + str(fid)), farmer["id"])
+        row = dict(
+            won=won,
+            winner=fight["winner"],
+            seed=fight["seed"],
+            stats=stats,
+            diagnostics=diag,
+            level=profile["level"],
+            enemy_level=target["level"],
+        )
         (root / f"{fid}.json").write_text(json.dumps(row))
         pending.unlink()
         print(row, flush=True)
-        if not won or stats["errors"]:
+        if (
+            not won
+            or stats["errors"]
+            or diag["errors"]
+            or diag["peak"] is None
+            or diag["peak"] >= 0.9
+        ):
             return
 
 

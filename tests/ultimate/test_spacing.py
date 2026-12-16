@@ -64,3 +64,14 @@ def test_incomplete_or_duplicate_data_stops_promotion():
     rows[0]["errors"] = 1
     with pytest.raises(ValueError):
         audit(rows, 100701)
+
+
+def test_garden_logs_are_owner_scoped():
+    from src.tools.ultimate_garden import diagnostics
+
+    logs = {
+        "1": {"2": [[0, 1, "turn 2 ops 450/500"], [0, 8, ""]]},
+        "2": {"5": [[0, 3, ""]]},
+    }
+    assert diagnostics(logs, 1) == {"peak": 0.9, "errors": 1}
+    assert diagnostics(logs, 9)["peak"] is None
