@@ -11,3 +11,8 @@
 - Validation et association de TAGADA_ULTIMATE_cdc72318. L’ancienne c807e37f reste disponible pour restauration immédiate, sans changement de puces.
 - 2 508 duels comparatifs supplémentaires, 18 duels Expert et contrôle de 76 tests. Les anciennes commandes de benchmark gardent la version initiale pour reproduire les résultats.
 - Sauvegarde privée des rapports de Potager et arrêt sur absence de journal, erreur ou consommation excessive.
+
+## Passage au niveau 95
+
+- Ajout des scénarios pressure et dispel, des essais de capital et du contrôle des observations appariées. La boucle s’arrête lorsque le capital change et accepte une réserve existante.
+- Les 1 460 duels d’ouverture et les 805 duels de niveau 95 sont séparés des premiers tests de déplacement. Contrôle Expert sur une deuxième graine avec la version déployée.

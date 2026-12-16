@@ -19,3 +19,7 @@ Trois séries privées de six duels au niveau 94. Le Champion c807e37f et la ver
 Ce test permet de constater une régression et de contrôler sa correction sur une même carte. Il ne prouve pas l’invincibilité du Champion. Les sept séries cumulées donnent 40 victoires en 42 duels, toutes versions confondues.
 
 La variante d’ouverture combinée e8cae53c gagne 6/6 sur 100512. Cette carte est déjà connue et le résultat n’est pas une validation indépendante. Total des huit séries, 46 victoires sur 48. Cette variante reste séparée du Champion.
+
+## Contrôle au niveau 95
+
+Graine 951701, nouvelle pour ces tests. TAGADA_ULTIMATE_cdc72318 gagne contre Domingo, Betalpha, Tisma, Guj, Hachess et Rex. Les six rapports indiquent le niveau 95 pour les deux camps et aucun événement 1002. Sur les deux séries de cette version, 12 victoires sur 12. Cumul des neuf séries toutes versions confondues, 52/54. Chaque bot n’a été testé qu’une fois au niveau 95.

@@ -43,3 +43,23 @@ Les [2 508 duels appariés](benchmarks/spacing.csv) emploient l’équipement Ar
 La version ciblée gagne 10,74 points face au poison. Sept profils progressent et deux restent stables. Le test des signes unilatéral donne p = 0,0078125 sur les profils de ce panneau, sous hypothèse d’indépendance. Les profils spécialisés sont déjà connus, les cartes sont nouvelles. Le témoin généraliste utilise 24 configurations absentes des panneaux précédents et l’ancienne logique modulaire. Aucun de ces profils ne réunit les conditions du nouveau plan contre le lance-flammes. Ce contrôle vérifie la stabilité hors spécialité. Il ne valide pas de nouvelles IA privées. Aucun nul, avertissement ou erreur dans ces séries. Le pic enregistré pour les deux camps est de 30,88 %.
 
 Six reconstitutions hors classement, sur trois graines incluant celle de la défaite initiale, donnent deux victoires et une défaite par version. La graine d’origine reste perdante pour les deux programmes.
+
+## Ouverture défensive et initiative
+
+Le [journal détaillé des 1 460 duels](benchmarks/opening.csv) contient toutes les séries suivantes. Aucun nul, avertissement ou incident recensé. Pic tous participants confondus de 57,62 %.
+
+- Sur quatre profils dont un cas extrême de niveau 301 et cinq cartes, la référence gagne 3/20. Les trois ouvertures Solidification puis Armure gagnent 4/20 chacune.
+- Sur trois profils proches, la référence gagne 7/30. La recherche d’abri et la temporisation donnent chacune 13/30. Leur combinaison avec la protection immédiate donne 14/30. Les variantes d’équipement sont détaillées dans OPTIMAL_BUILD.
+- Sur les 12 profils de validation, trois observés et neuf avec fréquence portée à 170, la référence gagne 148/240, le plan combiné 156/240. Sept profils progressent, un recule. Le test des signes donne p = 0,0352. Le seuil de 0,025 n’est pas franchi.
+- Sur 16 autres profils avec fréquence simulée à 170, la version counter limite la modification de la temporisation aux adversaires physiques plus rapides. Le résultat baisse de 144 à 141 victoires sur 240. Six profils progressent, quatre reculent, six sont stables. Rejet.
+- Les 120 reconstitutions des trois défaites et les 60 duels contre pressure sont détaillés dans DEFEAT_ANALYSIS. Certaines graines de diagnostic sont réutilisées. Les volumes comptent les exécutions, pas des observations toutes indépendantes.
+
+Un diagnostic antérieur de dix duels comparait c807e37f et cdc72318 contre le niveau 97 sur cinq cartes. Chacune a obtenu une victoire et quatre défaites. Les essais techniques et les campagnes classées sont distincts.
+
+## Niveau 95
+
+Le [journal détaillé](benchmarks/level95.csv) réunit les 400 essais de configuration décrits dans OPTIMAL_BUILD, 105 essais exploratoires sur quinze cartes, 180 essais sur 60 nouvelles cartes et 120 contrôles sur six profils. La validation utilise les graines 951600 à 951659, distinctes de la sélection. Contre le même programme de substitution dispel, le Champion gagne 35/60, hold 44/60 et delay 34/60. Un seul profil participe à ce test, donc ces résultats ne suffisent pas à autoriser une promotion.
+
+Sur six profils équipés d’Armure et Libération pilotés par la politique modulaire, graines 951800 à 951809, hold gagne 24/60 contre 31/60. Un profil progresse, trois reculent et deux restent stables. La possession des deux puces ne garantit pas leur utilisation dans le même ordre. Rejet de hold. Aucun nul, avertissement ou erreur dans les 805 observations de ce groupe. Pic mesuré de 23,99 %.
+
+Total des comparaisons classées, 12 294 antérieures et 4 773 nouvelles (2 508 + 1 460 + 805), soit 17 067. Les expériences utilisent plusieurs IA, des profils répétés et des configurations différentes. Un taux global ne représenterait pas le Champion en Potager.

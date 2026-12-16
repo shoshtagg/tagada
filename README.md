@@ -25,7 +25,7 @@ L’ancienne IA est conservée sur le serveur. Pour revenir à la référence, s
 
 `python -m src.tools.ultimate_snapshot ID` utilise les identifiants locaux du projet et écrit un point de reprise privé dans `.cache/snapshots/`. L’empreinte dépend du profil, de la réserve, du solde et du code d’entrée. Le fichier `reference.json` permet de refaire le comparatif de puces quand elles sont disponibles. La sauvegarde des dépendances de l’ancienne IA modulaire repose sur Git.
 
-`python -m src.tools.ultimate_garden ID` reste en lecture seule par défaut. La boucle active requiert `--play` et, après une défaite ou un nul, l’identifiant du combat analysé via `--reviewed`. Elle utilise uniquement les adversaires proposés, vérifie les puces et le code, puis s’arrête au premier résultat négatif, à une erreur d’IA, au changement de niveau, en présence de capital ou à l’épuisement du quota. Une requête de combat sans réponse laisse un marqueur pending. Vérifier l’historique avant de le lever. Aucun achat ni attribution de capital n’est automatisé.
+`python -m src.tools.ultimate_garden ID` reste en lecture seule par défaut. La boucle active requiert `--play` et, après une défaite ou un nul, l’identifiant du combat analysé via `--reviewed`. Elle utilise uniquement les adversaires proposés, vérifie les puces et le code, puis s’arrête au premier résultat négatif, à une erreur d’IA, au changement de niveau, en cas de changement du capital ou à l’épuisement du quota. Une requête de combat sans réponse laisse un marqueur pending. Vérifier l’historique avant de le lever. Aucun achat ni attribution de capital n’est automatisé.
 
 ## Laboratoire poison
 
@@ -67,3 +67,11 @@ python -m src.tools.recent_trials pressure
 ```
 
 Le nombre de profils désigne un panneau prédéfini. Les panneaux de 12 et 16 modifient volontairement la fréquence pour tester le désavantage d’initiative. Les essais de composants ajoutent les bonus sur les deux emplacements libres, sans achat. Le scénario pressure emploie une IA locale qui reproduit l’ordre de plusieurs actions observées.
+
+## Niveau 95
+
+`python -m src.tools.progression95` compare le profil observé aux variations de caractéristiques et au B-Laser. `python -m src.tools.dispel_trial` teste une politique de substitution inspirée du duel contre le niveau 98, avec retrait des bonus au deuxième tour. Les deux programmes sont entièrement locaux.
+
+Pour tester le repli contre un adversaire protégé, exécuter `python -m src.tools.dispel_trial kite`, puis `python -m src.tools.dispel_trial validation` sur 60 autres cartes. Les sorties JSONL sont créées dans `.cache/` en mode exclusif. Archiver les résultats existants avant de répéter une campagne.
+
+La commande `python -m src.tools.dispel_trial transfer` compare le Champion et hold sur six profils dotés d’Armure et Libération. Une fois les cinq séries terminées, `python -m src.tools.level95_report` vérifie chaque carte, profil, variante et budget avant de produire le CSV.

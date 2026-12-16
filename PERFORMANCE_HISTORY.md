@@ -21,3 +21,13 @@
 |Attente et tir abrité sans filtre|79 V sur 288 contre 50, 5/6 Expert|Écarter, régression sur Betalpha|
 |Plan limité au poison en ligne|85 V sur 270 contre 56, 6/6 Expert|Garder sous contrôle généraliste|
 |Profils non vus|208 V sur 240 dans chaque groupe|Associer cdc72318 après vérification sur le serveur|
+
+## Troisième cycle
+
+|Étape|Mesure|Décision|
+|---|---|---|
+|Potager avec cdc72318|9 victoires et 4 défaites, meilleure série de 5|Interrompre après la perte des protections|
+|Ouverture défensive|156/240 contre 148/240, p = 0,0352|Seuil de 0,025 non atteint|
+|Capital et équipement au niveau 95|Meilleur résultat 17/40, identique à la référence|Conserver les cinq points|
+|Réaction à Libération|44/60 contre 35/60 sur un profil|Rejet après transfert, 24/60 contre 31/60|
+|Experts au niveau 95|6/6 sur 951701|Conserver le Champion|
