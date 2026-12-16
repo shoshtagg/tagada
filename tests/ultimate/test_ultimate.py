@@ -7,7 +7,8 @@ from src.tools.ultimate_history import measures
 
 
 def test_release():
-    code = release()
+    from src.tools.spacing import build
+    code = build("select")
     assert code == (ROOT / "TAGADA_ULTIMATE.leek").read_text()
     assert "include(" not in code
     assert code.count("Brain.play()") == 1

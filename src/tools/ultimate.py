@@ -147,6 +147,7 @@ def chip(stats, old, new):
 
 
 def artifact(code):
+    (ROOT / ".cache").mkdir(exist_ok=True)
     path = (
         ROOT
         / ".cache"
@@ -244,9 +245,8 @@ def variants(stage, base):
     elif stage == "check":
         builds["a4"] = (armor, artifact(candidate(1.0, 0.25, 2.5, 0.25)))
     elif stage in ("guard", "final"):
-        path = ROOT / "TAGADA_ULTIMATE.leek"
-        if release() != path.read_text():
-            raise ValueError("stale release")
+        # Historical benchmark must keep using its original contestant.
+        path = artifact(release())
         if stage == "guard":
             return {"armor": (armor, BASE), "guard": (armor, path)}
         return {"base": (base, BASE), "ultimate": (armor, path)}
@@ -311,7 +311,8 @@ def main():
     parser.add_argument("--workers", type=int, default=3)
     args = parser.parse_args()
     if args.stage == "build":
-        (ROOT / "TAGADA_ULTIMATE.leek").write_text(release())
+        from src.tools.spacing import build
+        (ROOT / "TAGADA_ULTIMATE.leek").write_text(build("select"))
         return
     base, *foes = json.loads(args.panel.read_text())
     if len(foes) < 36:

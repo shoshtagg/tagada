@@ -27,3 +27,19 @@ La finale donne 77,50 % contre 53,13 %, soit 117 victoires supplémentaires et 1
 Les [2 646 duels supplémentaires](benchmarks/poison.csv) incluent 2 070 tests spécialisés et 576 contrôles de régression sur les 36 profils généralistes, graines 98701 à 98708. Le Challenger 6 gagne 206/288 contre 201/288. Aucun nul, avertissement ou erreur enregistré. Le pic sur ces contrôles atteint 53,21 %. Le contrôle se relance par `python -m src.tools.poison_lab regress`.
 
 Au total, 12 294 duels locaux complets classés, hors essais techniques. Les deux journaux CSV donnent les résultats individuels. Le premier contient aussi les trois lignes du démarrage interrompu. Les étapes ne sont pas indépendantes entre elles. Une moyenne globale ne représenterait aucune version jouable.
+
+## Reprise du 16 décembre
+
+Les [2 508 duels appariés](benchmarks/spacing.csv) emploient l’équipement Armure. Le nom base correspond ici à c807e37f. Les résultats des 12 294 duels précédents restent rattachés à leurs versions respectives.
+
+|Graines|Comparaison|Référence|Challenger|
+|---|---|---:|---:|
+|100101–100106|Exploration, 8 variantes de 54 duels|10/54|Meilleur score 17/54 pour bait|
+|100301–100332|Poison, both|50/288|79/288|
+|100401–100410|Autres profils, both|199/240|199/240|
+|100701–100730|Poison, select|56/270|85/270|
+|100801–100810|Autres profils, select|208/240|208/240|
+
+La version ciblée gagne 10,74 points face au poison. Sept profils progressent et deux restent stables. Le test des signes unilatéral donne p = 0,0078125 sur les profils de ce panneau, sous hypothèse d’indépendance. Les profils spécialisés sont déjà connus, les cartes sont nouvelles. Le témoin généraliste utilise 24 configurations absentes des panneaux précédents et l’ancienne logique modulaire. Aucun de ces profils ne réunit les conditions du nouveau plan contre le lance-flammes. Ce contrôle vérifie la stabilité hors spécialité. Il ne valide pas de nouvelles IA privées. Aucun nul, avertissement ou erreur dans ces séries. Le pic enregistré pour les deux camps est de 30,88 %.
+
+Six reconstitutions hors classement, sur trois graines incluant celle de la défaite initiale, donnent deux victoires et une défaite par version. La graine d’origine reste perdante pour les deux programmes.

@@ -1334,7 +1334,11 @@ class Plan {
 	 */
 	static Array<Shot> generate() {
 		Array<Shot> shots = []
-		for (Spec spec in Kit.all) {
+		boolean race = false
+        for (Ent rival in State.foes) {
+            if (!rival.summoned && rival.mag >= 150 && rival.mag > rival.str && rival.tp >= 12) race = true
+        }
+        for (Spec spec in Kit.all) {
 			if (spec.isSummon || !spec.ready()) continue
 			integer cost = spec.realCost(State.held)
 			if (cost > State.tp) continue
@@ -1355,7 +1359,12 @@ class Plan {
 				// and the sim prices it no differently from a chip that happens
 				// to roll the same number — so shots that move the fight get
 				// the tie-break they earn.
-				if (spec.isGun) score = score * 2.0
+				if (race && Field.evasive) {
+                    Ent? victim = State.at[at]
+                    if (victim != null && victim.hostile && !victim.summoned) score *= 5.0
+                    if (victim != null && victim.hostile && victim.summoned) score *= 0.05
+                }
+                if (spec.isGun) score = score * 2.0
 				// Desperation pricing: when what can land on us this turn is a
 				// real slice of what we have left, keeping us standing beats
 				// any damage we could deal — the fight is already lost if the
@@ -1503,8 +1512,13 @@ class Plan {
 		integer stand = -1
 		for (integer cell in Board.order) {
 			if (Plan.legal(cell, shot)) {
-				stand = cell
-				break
+                if (!Field.evasive) { stand = cell; break }
+                if (stand < 0) stand = cell
+                if (getOperations() > getMaxOperations() * 0.53) break
+                if (Field.poisonExposure(cell) <= 0) {
+                    stand = cell
+                    break
+                }
 			}
 		}
 		if (stand < 0) return false
@@ -1577,6 +1591,50 @@ class Plan {
  * distance is the only move that changes the fight.
  */
 class Field {
+// Scope the evasive plan to repeatable, high-damage linear poison.
+// Read the opponent's actual attack geometry and effects once per round.
+static boolean evasive = false
+static void classify() {
+    Field.evasive = false
+    for (Ent rival in State.foes) {
+        if (rival.summoned || rival.mag < 150 || rival.mag <= rival.str) continue
+        for (Shell item in Kit.arsenalOf(rival.id)) {
+            if (!item.isGun || item.launch != 1 || item.cost * 2 > rival.tp) continue
+            var effects = getWeaponEffects(item.id)
+            if (effects == null) continue
+            for (var effect in effects) {
+                if ((effect[0] as integer) == EFFECT_POISON) {
+                    Field.evasive = true
+                    return;
+                }
+            }
+        }
+    }
+}
+
+// Cost of exposing a cell to a mobile, high-magic opponent.
+// Test actual launch geometry from each reachable square, not just the nearest one.
+static real poisonExposure(integer cell) {
+    if (!Field.evasive) return 0.0
+    for (Ent rival in State.foes) {
+        if (rival.summoned || rival.mag < 150 || rival.mag <= rival.str) continue
+        Array<integer>? stands = Field._stand[rival.id]
+        if (stands == null) continue
+        for (Shell item in Kit.arsenalOf(rival.id)) {
+            if (!item.isGun || item.id != WEAPON_FLAME_THROWER) continue
+            for (integer from in stands) {
+                if (getOperations() > getMaxOperations() * 0.62) return 0.0
+                integer gap = Board.dist(from, cell)
+                if (gap < item.lo || gap > item.hi) continue
+                if (!Board.aimable(item.launch, from, cell)) continue
+                if (item.sight && !(lineOfSight(from, cell, [State.me]) ?? false)) continue
+                return item.dmg * min(2, floor(rival.tp / item.cost))
+            }
+        }
+    }
+    return 0.0
+}
+
 	// What one hit point taken costs us, in hit points dealt.
 	//
 	// Derived, not tuned: trading hit point for hit point is only a fair deal
@@ -1667,7 +1725,7 @@ class Field {
 		for (integer cell in Board.order) {
 			real pw = Field.power(cell)
 			if (pw > 0) armed = true
-			real s = Field.score(cell, pw)
+			real s = Field.score(cell, pw) - 3.0 * Field.poisonExposure(cell)
 			if (s > top) {
 				top = s
 				target = cell
@@ -1832,9 +1890,16 @@ class Field {
 		real top = -1000000.0
 		for (integer cell in Board.order) {
 			integer gap = Field._foeField[cell] ?? 99
-			if (gap >= herePath) continue
+			if (gap >= herePath) {
+                if (cell != State.cell || (getTurn() ?? 0) % 4 == 0) continue
+                boolean ambush = false
+                for (Ent rival in State.foes) {
+                    if (!rival.summoned && rival.mag >= 150 && rival.mag > rival.str) ambush = true
+                }
+                if (!ambush || !Field.evasive) continue
+            }
 
-			real s = -Field.W_APPROACH * gap
+			real s = -Field.W_APPROACH * gap - 3.0 * Field.poisonExposure(cell)
 			for (Ent foe in State.foes) {
 				// Hiding only pays when the foe could actually hurt us from
 				// there. A burst of zero means nothing it owns reaches this
@@ -2069,7 +2134,8 @@ class Brain {
 			// the firing step runs long before repositioning does.
 			Field.gauge()
 			Field.survey()
-			if (round == 0) Bulbs.maybe()
+            Field.classify()
+            if (round == 0) Bulbs.maybe()
 
 			Array<Shot> shots = Plan.generate()
 			if (count(shots) == 0) break

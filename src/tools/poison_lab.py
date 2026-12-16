@@ -80,7 +80,7 @@ def main():
     if sys.argv[1:] == ["regress"]:
         ensure_batch_main()
         builds = {
-            "guard": (me, ROOT / "TAGADA_ULTIMATE.leek"),
+            "guard": (me, artifact(release())),
             "6": (me, artifact(attack(release(), 6))),
         }
         with (
