@@ -50,3 +50,7 @@ python -m src.tools.spacing_report
 ```
 
 Le rapport exige des séries complètes et un seul résultat par combinaison. Il refuse les erreurs, avertissements ou mesures d’opérations absentes et génère le CSV public à partir des seuls champs statistiques. Les empreintes des fichiers testés sur le serveur sont contrôlées dans `tests/ultimate/test_spacing.py`.
+
+## Reconstituer une défaite
+
+`python -m src.tools.duel_replay RAPPORT_LOCAL ID_ELEVEUR --maps 3` reprend la graine et les deux profils de combat, puis teste deux cartes adjacentes. Ajouter `--poison` pour donner la priorité au lance-flammes dans l’IA adverse de substitution. Le script écarte les entités neutres et les invocations du profil initial. Il ne prétend pas reproduire les décisions privées de l’adversaire.

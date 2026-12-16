@@ -75,3 +75,18 @@ def test_garden_logs_are_owner_scoped():
     }
     assert diagnostics(logs, 1) == {"peak": 0.9, "errors": 1}
     assert diagnostics(logs, 9)["peak"] is None
+
+
+def test_replay_preserves_effective_stats_without_names():
+    from src.tools.duel_replay import extract
+
+    builds = json.loads((ROOT / "tests/ultimate/panel.json").read_text())[:2]
+    entities = []
+    for owner, row in enumerate(builds):
+        p = dict(row, farmer=owner, name="private", type=0)
+        p["equipment"] = {k: p.pop(k) for k in ("chips", "weapons")}
+        entities.append(p)
+    report = {"data": {"leeks": [{"type": 3}, *reversed(entities)]}}
+    assert extract(report, 0) == tuple(builds)
+    with pytest.raises(ValueError):
+        extract(report, 9)
