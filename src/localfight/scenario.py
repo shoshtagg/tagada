@@ -21,6 +21,9 @@ from dataclasses import dataclass, field
 from typing import Optional
 import json
 import random
+from pathlib import Path
+
+SIMPLE_AI = str(Path(__file__).with_name("simple.leek").resolve())
 
 
 # ITEM template ids, NOT the weapon ids that key data/weapons.json. The
@@ -60,7 +63,7 @@ class LeekConfig:
     team: int
 
     # AI
-    ai: str = "test/ai/simple.leek"
+    ai: str = SIMPLE_AI
 
     # Stats
     level: int = 1
@@ -216,8 +219,8 @@ class Scenario:
     def create_1v1_pistol(
         cls,
         seed: Optional[int] = None,
-        ai1: str = "test/ai/simple.leek",
-        ai2: str = "test/ai/simple.leek",
+        ai1: str = SIMPLE_AI,
+        ai2: str = SIMPLE_AI,
         cell1: Optional[int] = None,
         cell2: Optional[int] = None,
     ) -> "Scenario":
@@ -250,8 +253,8 @@ class Scenario:
     def create_random_1v1_pistol(
         cls,
         seed: Optional[int] = None,
-        ai1: str = "test/ai/simple.leek",
-        ai2: str = "test/ai/simple.leek",
+        ai1: str = SIMPLE_AI,
+        ai2: str = SIMPLE_AI,
     ) -> "Scenario":
         """Create a 1v1 pistol scenario with random starting positions."""
         rng = random.Random(seed)
@@ -281,8 +284,8 @@ class Scenario:
 def generate_scenarios(
     count: int,
     base_seed: int = 42,
-    ai1: str = "test/ai/simple.leek",
-    ai2: str = "test/ai/simple.leek",
+    ai1: str = SIMPLE_AI,
+    ai2: str = SIMPLE_AI,
 ) -> list[Scenario]:
     """Generate multiple random 1v1 pistol scenarios."""
     return [

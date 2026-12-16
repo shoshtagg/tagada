@@ -1,0 +1,9 @@
+// Deterministic fixture for local solo tests.
+var foe = getNearestEnemy()
+if (foe != null) {
+    if (getWeapon() == null) setWeapon(getWeapons()[0])
+    moveToward(foe)
+    for (var i = 0; i < 4 && canUseWeapon(foe) && getTP() >= 3; i++) {
+        useWeapon(foe)
+    }
+}
