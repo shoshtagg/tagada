@@ -1,0 +1,20 @@
+// Scope the evasive plan to repeatable, high-damage linear poison.
+// Read the opponent's actual attack geometry and effects once per round.
+static boolean evasive = false
+static void classify() {
+    Field.evasive = false
+    for (Ent rival in State.foes) {
+        if (rival.summoned || rival.mag < 150 || rival.mag <= rival.str) continue
+        for (Shell item in Kit.arsenalOf(rival.id)) {
+            if (!item.isGun || item.launch != 1 || item.cost * 2 > rival.tp) continue
+            var effects = getWeaponEffects(item.id)
+            if (effects == null) continue
+            for (var effect in effects) {
+                if ((effect[0] as integer) == EFFECT_POISON) {
+                    Field.evasive = true
+                    return;
+                }
+            }
+        }
+    }
+}
