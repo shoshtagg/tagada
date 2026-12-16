@@ -94,6 +94,7 @@ def test_replay_preserves_effective_stats_without_names():
 
 def test_scoped_opening_and_server_candidate():
     from src.tools.opening import opening
+
     assert hashlib.sha256(opening("combo").encode()).hexdigest().startswith("e8cae53c")
     assert "(outpaced ? 3 : 4)" in opening("counter")
     assert "Brain.protect()" in opening("tempo")
@@ -101,3 +102,45 @@ def test_scoped_opening_and_server_candidate():
     assert "CHIP_VACCINE" in opening("vaccine")
     with pytest.raises(ValueError):
         opening("invalid")
+
+
+def test_level95_variants_keep_current_inventory():
+    from src.tools.progression95 import builds
+
+    options = builds()
+    current, path = options["current"]
+    observed = json.loads((ROOT / "tests/ultimate/dispel.json").read_text())[1]
+    for k in ("chips", "weapons"):
+        observed[k] = sorted(observed[k])
+    assert (
+        dict(
+            current, chips=sorted(current["chips"]), weapons=sorted(current["weapons"])
+        )
+        == observed
+    )
+    assert len(options) == 10
+    for name, (profile, source) in options.items():
+        assert path == source
+        changed = {k for k in current if profile[k] != current[k]}
+        assert changed == (
+            set()
+            if name == "current"
+            else {"weapons" if name.startswith("laser") else name}
+        )
+
+
+def test_dispel_candidates_are_distinct():
+    from src.tools.dispel_trial import variant
+
+    assert variant("select") == (ROOT / "TAGADA_ULTIMATE.leek").read_text()
+    assert (
+        len(
+            {
+                variant(mode)
+                for mode in "select hold finish both kite delay break".split()
+            }
+        )
+        == 7
+    )
+    with pytest.raises(ValueError):
+        variant("invalid")

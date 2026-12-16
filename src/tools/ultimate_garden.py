@@ -67,7 +67,7 @@ def main():
         profile = get("leek/get/" + key)
         if (
             farmer["fights"] < 1
-            or profile["capital"]
+            or profile["capital"] != initial["capital"]
             or profile["level"] != initial["level"]
         ):
             return

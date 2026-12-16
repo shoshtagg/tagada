@@ -1,0 +1,39 @@
+// Fixed stress opponent for the level 95 dispel and burst report.
+function buff(c) {
+    if (getCooldown(c) == 0 && getTP() >= getChipCost(c) && canUseChip(c, getEntity())) useChip(c, getEntity())
+}
+function positionFor(c, foe) {
+    if (canUseChip(c, foe)) return;
+    var stand = getCellToUseChip(c, foe)
+    if (stand != null && stand >= 0) moveTowardCell(stand)
+}
+function duel() {
+    var foe = getNearestEnemy()
+    for (var id in getAliveEnemies()) {
+        if (!isSummon(id)) foe = id
+    }
+    if (foe == null) return;
+    if (getTurn() == 1) {
+        moveToward(foe)
+        buff(CHIP_MOTIVATION)
+        buff(CHIP_ARMOR)
+        buff(CHIP_SHIELD)
+        return;
+    }
+    if (getTurn() == 2) {
+        positionFor(CHIP_LIBERATION, foe)
+        if (canUseChip(CHIP_LIBERATION, foe)) useChip(CHIP_LIBERATION, foe)
+    } else {
+        buff(CHIP_PROTEIN)
+    }
+    if (getWeapon() != WEAPON_DESTROYER) setWeapon(WEAPON_DESTROYER)
+    positionFor(CHIP_ROCKFALL, foe)
+    if (getTurn() != 2 && canUseWeapon(foe) && getTP() >= getWeaponCost(WEAPON_DESTROYER)) useWeapon(foe)
+    for (var c in [CHIP_STALACTITE, CHIP_ROCKFALL, CHIP_FLASH, CHIP_ROCK]) {
+        if (getCooldown(c) != 0 || getTP() < getChipCost(c)) continue
+        positionFor(c, foe)
+        if (canUseChip(c, foe)) useChip(c, foe)
+    }
+    moveAwayFrom(foe)
+}
+duel()
