@@ -1,0 +1,13 @@
+# Architecture de duel
+
+Le fichier `tagadargb/auto` détermine l’ordre des modules. Board construit le graphe des cases accessibles. Kit lit coûts, portées et effets. State photographie les combattants, leurs possibilités de déplacement et les dégâts différés. Sim évalue les effets sur la survie et la capacité offensive des deux camps. Plan classe les actions, puis vérifie où elles sont légales. Field estime la riposte et choisit la position finale. Bulbs contrôle les invocations. Brain répète la recherche après chaque action réussie.
+
+La génération de la version autonome dans `src/tools/ultimate.py` concatène ces modules et ajoute deux contrôles à 70 % du budget, avant une nouvelle tentative et avant le repositionnement. Un calcul déjà lancé peut franchir ce seuil. La mesure de fin de tour ne couvre pas un tour interrompu avant le journal.
+
+## Choix de recherche
+
+Le précédent essai de recherche en faisceau rapporté dans `tagadargb/TODO.md` donne 302 victoires et 296 défaites en 600 combats, pour un coût multiplié par 2,5. Les anciens documents décrivent aussi MCTS. Aucun nouvel essai comparatif de MCTS, minimax ou optimisation bayésienne ne fonde cette livraison. La recherche locale fait varier le poids des tirs, les délais de relance, le danger et la priorité des invocations. Elle teste aussi une approche qui peut temporiser, et une estimation du coût de changement d’arme une seule fois par série.
+
+## Sélection
+
+Les cartes sont appariées entre versions. Le score d’entraînement compte les victoires. La vérification compare les gains par adversaire avec un test des signes unilatéral, sans les égalités, au seuil de 2,5 %. Le filtre exige au moins 240 paires, 3 points de gain et des diagnostics complets, sans erreur, avertissement ni pic à 90 % ou plus. Le résultat reste conditionnel aux adversaires simulés. Le jeu réel est contrôlé séparément. Les deux contrôles d’opérations sont une précaution d’exécution, sans gain de victoires attribué.

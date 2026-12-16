@@ -1,0 +1,39 @@
+# TAGADA ULTIMATE
+
+IA de duel LeekScript 4. Le point d’entrée autonome est [TAGADA_ULTIMATE.leek](TAGADA_ULTIMATE.leek). Les modules historiques dans `tagadargb/` restent la référence reproductible. Voir [architecture](ARCHITECTURE.md), [équipement](OPTIMAL_BUILD.md) et [bilan](FINAL_REPORT.md).
+
+## Relancer hors ligne
+
+Depuis la racine, utiliser Python 3.14, requests, python-dotenv, numpy, pytest, Java 25 et le moteur officiel. Le script `scripts/setup_generator.sh` prépare le moteur. Pour reproduire cette campagne, vérifier sa révision et le SHA-256 du JAR dans [les résultats](BENCHMARK_RESULTS.md).
+
+```bash
+python -m pytest -q
+python -m src.tools.ultimate build
+python -m src.tools.ultimate final
+python -m src.tools.ultimate cycle --offset 10000
+```
+
+Le laboratoire écrit dans `.cache/` et refuse d’écraser une série. Changer le décalage entre campagnes. Les étapes individuelles sont `gear`, `train`, `more`, `advance`, `check`, `guard` et `final`. Le cycle propose une promotion après entraînement et vérification. Il ne modifie aucun compte. Renouveler les adversaires de validation avant de tirer des conclusions après plusieurs cycles.
+
+## Progression et retour arrière
+
+Après un changement de niveau, recalculer la première entrée du panneau à partir des champs total_* du profil, puces et armes comprises. Utiliser un fichier local avec `--panel`. La campagne fournie compare le remplacement de la puce 94 par la 22, et refuse une configuration initiale incompatible. Réviser cette liste lorsque l’inventaire change. Les statistiques effectives incluent déjà les composants.
+
+L’ancienne IA est conservée sur le serveur. Pour revenir à la référence, sélectionner `tagada/tagadargb/main` et rééquiper Tranquillisant à la place d’Armure. Pour retrouver les sources originales sans toucher au répertoire courant, utiliser `git worktree add --detach ../tagada-reference 72e778f`. Les sauvegardes privées et rapports bruts restent hors Git.
+
+## Reprise en ligne
+
+`python -m src.tools.ultimate_snapshot ID` utilise les identifiants locaux du projet et écrit un point de reprise privé dans `.cache/snapshots/`. L’empreinte dépend du profil, de la réserve, du solde et du code d’entrée. Le fichier `reference.json` permet de refaire le comparatif de puces quand elles sont disponibles. La sauvegarde des dépendances de l’ancienne IA modulaire repose sur Git.
+
+`python -m src.tools.ultimate_garden ID` reste en lecture seule par défaut. La boucle active requiert `--play` et, après une défaite ou un nul, l’identifiant du combat analysé via `--reviewed`. Elle utilise uniquement les adversaires proposés, vérifie les puces et le code, puis s’arrête au premier résultat négatif, à une erreur d’IA, au changement de niveau, en présence de capital ou à l’épuisement du quota. Une requête de combat sans réponse laisse un marqueur pending. Vérifier l’historique avant de le lever. Aucun achat ni attribution de capital n’est automatisé.
+
+## Laboratoire poison
+
+```bash
+python -m src.tools.poison_lab 150673843 12 0 1 2 3 4
+python -m src.tools.poison_lab 98401 30 0 1
+python -m src.tools.poison_lab 98501 10 0 5 6 7 8
+python -m src.tools.poison_lab 98601 30 0 6
+```
+
+Le premier argument fixe la graine initiale, le deuxième le nombre de cartes par profil, les suivants les variantes. Le mode 0 reprend la livraison initiale avec Armure. Les neuf profils sont fixes. Les nouvelles graines mesurent donc la généralisation à la carte, sans garantir celle à de nouvelles IA.
