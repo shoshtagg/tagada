@@ -45,3 +45,22 @@ def test_holdout_profiles():
     hold = profiles("unseen.json")
     assert len(hold) == 24
     assert hold.isdisjoint(profiles("poison.json") | profiles("panel.json"))
+
+
+def test_incomplete_or_duplicate_data_stops_promotion():
+    from src.tools.spacing_report import audit
+
+    rows = [
+        dict(seed=s, opponent=i, variant=k, outcome="L", peak=0.1, errors=0, warnings=0)
+        for s in range(100701, 100731)
+        for i in range(1, 10)
+        for k in ("base", "select")
+    ]
+    assert audit(rows, 100701)["select"] == {"L": 270}
+    with pytest.raises(ValueError):
+        audit(rows[:-1], 100701)
+    with pytest.raises(ValueError):
+        audit(rows[:-1] + rows[:1], 100701)
+    rows[0]["errors"] = 1
+    with pytest.raises(ValueError):
+        audit(rows, 100701)

@@ -37,3 +37,16 @@ python -m src.tools.poison_lab 98601 30 0 6
 ```
 
 Le premier argument fixe la graine initiale, le deuxième le nombre de cartes par profil, les suivants les variantes. Le mode 0 reprend la livraison initiale avec Armure. Les neuf profils sont fixes. Les nouvelles graines mesurent donc la généralisation à la carte, sans garantir celle à de nouvelles IA.
+
+## Essais de déplacement
+
+```bash
+python -m src.tools.spacing poison 100101 6 base six wait safe both bait both-14 both-34
+python -m src.tools.spacing poison 100301 32 base both
+python -m src.tools.spacing unseen 100401 10 base both
+python -m src.tools.spacing poison 100701 30 base select
+python -m src.tools.spacing unseen 100801 10 base select
+python -m src.tools.spacing_report
+```
+
+Le rapport exige des séries complètes et un seul résultat par combinaison. Il refuse les erreurs, avertissements ou mesures d’opérations absentes et génère le CSV public à partir des seuls champs statistiques. Les empreintes des fichiers testés sur le serveur sont contrôlées dans `tests/ultimate/test_spacing.py`.
