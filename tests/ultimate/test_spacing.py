@@ -90,3 +90,14 @@ def test_replay_preserves_effective_stats_without_names():
     assert extract(report, 0) == tuple(builds)
     with pytest.raises(ValueError):
         extract(report, 9)
+
+
+def test_scoped_opening_and_server_candidate():
+    from src.tools.opening import opening
+    assert hashlib.sha256(opening("combo").encode()).hexdigest().startswith("e8cae53c")
+    assert "(outpaced ? 3 : 4)" in opening("counter")
+    assert "Brain.protect()" in opening("tempo")
+    assert "Brain.protect()" not in opening("select")
+    assert "CHIP_VACCINE" in opening("vaccine")
+    with pytest.raises(ValueError):
+        opening("invalid")

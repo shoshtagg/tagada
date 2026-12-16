@@ -32,3 +32,9 @@ Au niveau 97, le refroidissement liquide donne 27/72. Au niveau 103, la plaque d
 ## Essai de reprise
 
 Sur les neuf profils poison et six cartes par profil, la tactique combinée avec Solidification gagne 16/54. La substitution des Bottes (14) donne 12/54, et Libération (34) donne 16/54. Libération n’est pas pilotée par une routine de dissipation dédiée. Ces résultats ne justifient pas de retirer Solidification. Aucun objet consommé.
+
+## Après la défaite face à un niveau 97
+
+Sur trois profils proches du niveau actuel jouant avant svg, dix graines par profil, la référence cdc72318 gagne 7/30. Ajouter une Batterie donne 15/30, une Carte mère 10/30, une Plaque de fer 10/30 et le couple Batterie et Plaque de fer 18/30. Chaque ajout inverse la défaite sur la graine étudiée, avec une IA adverse de substitution. Deux profils sont très proches. Ces résultats ne suffisent pas à établir un avantage global.
+
+Le marché authentifié ne propose directement aucun des quatre modèles 293, 294, 310 et 316 dans la liste reçue. Les montants du catalogue ne sont donc pas des offres disponibles. Le stock vérifié est de quatre briques. La fabrication de Batterie et Plaque de fer ensemble demande 60 briques, soit 56 manquantes, ainsi que les autres ingrédients et les 100 Habs de la recette. Aucun achat ni fabrication pendant la reprise.

@@ -54,3 +54,16 @@ Le rapport exige des séries complètes et un seul résultat par combinaison. Il
 ## Reconstituer une défaite
 
 `python -m src.tools.duel_replay RAPPORT_LOCAL ID_ELEVEUR --maps 3` reprend la graine et les deux profils de combat, puis teste deux cartes adjacentes. Ajouter `--poison` pour donner la priorité au lance-flammes dans l’IA adverse de substitution. Le script écarte les entités neutres et les invocations du profil initial. Il ne prétend pas reproduire les décisions privées de l’adversaire.
+
+## Initiative et attaques répétées
+
+```bash
+python -m src.tools.opening 1456646138 5 4 select brace early wide
+python -m src.tools.opening 1456646137 10 3 select cover stall combo select-293 select-316 select-294 select-293-294
+python -m src.tools.opening 111201 20 12 select combo
+python -m src.tools.opening 111501 15 16 select counter
+python -m src.tools.recent_trials
+python -m src.tools.recent_trials pressure
+```
+
+Le nombre de profils désigne un panneau prédéfini. Les panneaux de 12 et 16 modifient volontairement la fréquence pour tester le désavantage d’initiative. Les essais de composants ajoutent les bonus sur les deux emplacements libres, sans achat. Le scénario pressure emploie une IA locale qui reproduit l’ordre de plusieurs actions observées.

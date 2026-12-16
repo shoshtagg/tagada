@@ -1,0 +1,18 @@
+// If the opponent can hit next turn, reserve the shield before spending TP.
+static boolean protect() {
+    if (State.tp < 6 || (getTurn() ?? 0) > 3) return false
+    boolean exposed = false
+    for (Ent foe in State.foes) {
+        if (foe.summoned || foe.str < 180 || foe.mag > foe.str) continue
+        if (Board.dist(State.cell, foe.cell) <= foe.move + 12) exposed = true
+    }
+    if (!exposed) return false
+    for (Spec s in Kit.all) {
+        if (!s.isGun && s.id == CHIP_ARMOR && s.ready() && s.cost <= State.tp) {
+            if (canUseChipOnCell(s.id, State.cell) ?? false) {
+                return (useChipOnCell(s.id, State.cell) ?? 0) > 0
+            }
+        }
+    }
+    return false
+}

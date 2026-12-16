@@ -1,0 +1,47 @@
+// Local stress opponent based on the observed spell order in a solo report.
+function supportTurn() {
+    var ally = getSummoner()
+    if (ally != null) {
+        moveToward(ally)
+        if (canUseChip(CHIP_BANDAGE, ally)) useChip(CHIP_BANDAGE, ally)
+    }
+}
+function castSelf(c) {
+    if (getCooldown(c) == 0 && getTP() >= getChipCost(c) && canUseChip(c, getEntity())) useChip(c, getEntity())
+}
+function pressure() {
+    var foe = getNearestEnemy()
+    for (var id in getAliveEnemies()) {
+        if (!isSummon(id)) foe = id
+    }
+    if (foe == null) return;
+    if (getTurn() == 1) {
+        castSelf(CHIP_MOTIVATION)
+        for (var cell = 0; cell < 613; cell++) {
+            if (isEmptyCell(cell) && canUseChipOnCell(CHIP_PUNY_BULB, cell)) {
+                summon(CHIP_PUNY_BULB, cell, supportTurn)
+                break
+            }
+        }
+        moveToward(foe)
+        return;
+    }
+    if (getTurn() == 2) {
+        castSelf(CHIP_LEATHER_BOOTS)
+        castSelf(CHIP_SHIELD)
+        castSelf(CHIP_HELMET)
+        moveToward(foe)
+        return;
+    }
+    castSelf(CHIP_PROTEIN)
+    for (var c in [CHIP_FLASH, CHIP_STALACTITE, CHIP_ROCK, CHIP_PEBBLE]) {
+        if (getCooldown(c) != 0 || getTP() < getChipCost(c)) continue
+        if (!canUseChip(c, foe)) {
+            var spot = getCellToUseChip(c, foe)
+            if (spot != null && spot != -1) moveTowardCell(spot)
+        }
+        if (canUseChip(c, foe)) useChip(c, foe)
+    }
+    moveAwayFrom(foe)
+}
+pressure()

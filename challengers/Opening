@@ -1,0 +1,23 @@
+// Plan the two casts together. Re-read TP and effects before planning any shot.
+static boolean brace() {
+    if ((getTurn() ?? 0) != 1 || State.tp < 12) return false
+    boolean danger = false
+    for (Ent foe in State.foes) {
+        if (foe.summoned || foe.str < 200 || foe.mag > foe.str) continue
+        if (foe.order < State.order && Board.dist(State.cell, foe.cell) <= foe.move + 15) danger = true
+    }
+    if (!danger) return false
+    Spec? boost = null
+    Spec? shield = null
+    for (Spec s in Kit.all) {
+        if (s.isGun || !s.ready()) continue
+        if (s.id == CHIP_SOLIDIFICATION) boost = s
+        if (s.id == CHIP_ARMOR) shield = s
+    }
+    if (shield == null || boost == null || shield.cost + boost.cost > State.tp) return false
+    if (!(canUseChipOnCell(shield.id, State.cell) ?? false)) return false
+    if (!(canUseChipOnCell(boost.id, State.cell) ?? false)) return false
+    if ((useChipOnCell(boost.id, State.cell) ?? 0) <= 0) return false
+    useChipOnCell(shield.id, State.cell)
+    return true
+}

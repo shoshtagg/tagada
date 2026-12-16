@@ -17,3 +17,5 @@ Le Challenger 6 a aussi gagné ses six duels sur 949029. Le cumul des quatre sé
 Trois séries privées de six duels au niveau 94. Le Champion c807e37f et la version ciblée cdc72318 gagnent chacun les six. La version ce98e366 gagne cinq fois et perd face à Betalpha. Sur ce duel, elle subit 758 dégâts de poison, et Betalpha récupère 223 PV. La référence et la version ciblée subissent 584 dégâts périodiques et laissent Betalpha récupérer 133 PV. Aucun événement d’erreur d’IA attribué à notre poireau dans les 18 rapports.
 
 Ce test permet de constater une régression et de contrôler sa correction sur une même carte. Il ne prouve pas l’invincibilité du Champion. Les sept séries cumulées donnent 40 victoires en 42 duels, toutes versions confondues.
+
+La variante d’ouverture combinée e8cae53c gagne 6/6 sur 100512. Cette carte est déjà connue et le résultat n’est pas une validation indépendante. Total des huit séries, 46 victoires sur 48. Cette variante reste séparée du Champion.

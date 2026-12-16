@@ -1,0 +1,117 @@
+[
+  [
+    475289417,
+    {
+      "level": 95,
+      "life": 1112,
+      "tp": 12,
+      "mp": 4,
+      "strength": 20,
+      "agility": 100,
+      "frequency": 130,
+      "wisdom": 305,
+      "resistance": 305,
+      "science": 0,
+      "magic": 240,
+      "cores": 5,
+      "ram": 11,
+      "weapons": [
+        46,
+        45
+      ],
+      "chips": [
+        4,
+        14,
+        15,
+        20,
+        21,
+        22,
+        34,
+        67,
+        73,
+        97,
+        144
+      ]
+    }
+  ],
+  [
+    1973422408,
+    {
+      "level": 95,
+      "life": 882,
+      "tp": 10,
+      "mp": 4,
+      "strength": 230,
+      "agility": 0,
+      "frequency": 100,
+      "wisdom": 70,
+      "resistance": 200,
+      "science": 0,
+      "magic": 0,
+      "cores": 20,
+      "ram": 20,
+      "weapons": [
+        108,
+        42
+      ],
+      "chips": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        14,
+        15,
+        18,
+        19,
+        20,
+        21,
+        23,
+        30,
+        73,
+        96,
+        97,
+        155
+      ]
+    }
+  ],
+  [
+    1456646138,
+    {
+      "level": 97,
+      "life": 1120,
+      "tp": 13,
+      "mp": 5,
+      "strength": 300,
+      "agility": 40,
+      "frequency": 170,
+      "wisdom": 65,
+      "resistance": 25,
+      "science": 20,
+      "magic": 0,
+      "cores": 7,
+      "ram": 13,
+      "weapons": [
+        277
+      ],
+      "chips": [
+        3,
+        4,
+        6,
+        8,
+        14,
+        15,
+        18,
+        30,
+        32,
+        34,
+        67,
+        144,
+        276
+      ]
+    }
+  ]
+]
