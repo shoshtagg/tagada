@@ -51,7 +51,7 @@ def main():
     root = ROOT / ".cache" / "garden" / key
     root.mkdir(exist_ok=True, parents=True)
     pending = root / "pending"
-    source = (ROOT / "TAGADA_ULTIMATE.leek").read_text()
+    source = (ROOT / "TAGADA_28.leek").read_text()
     initial = get("leek/get/" + key)
     history = get("history/get-leek-history/" + key)["fights"]
     last = next((x for x in history if x["type"] == 0 and x["context"] == 2), None)
@@ -124,7 +124,7 @@ def main():
             or stats["errors"]
             or diag["errors"]
             or diag["peak"] is None
-            or diag["peak"] >= 0.9
+            or diag["peak"] >= 0.28
         ):
             return
 

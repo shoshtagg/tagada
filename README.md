@@ -1,6 +1,13 @@
 # TAGADA ULTIMATE
 
-IA de duel LeekScript 4. Le point d’entrée autonome est [TAGADA_ULTIMATE.leek](TAGADA_ULTIMATE.leek). Les modules historiques dans `tagadargb/` restent la référence reproductible. Voir [architecture](ARCHITECTURE.md), [équipement](OPTIMAL_BUILD.md) et [bilan](FINAL_REPORT.md).
+IA de duel LeekScript 4. Version à budget réduit : [TAGADA_28.leek](TAGADA_28.leek).
+Retour arrière : [TAGADA_ULTIMATE.leek](TAGADA_ULTIMATE.leek), sans le nouveau budget.
+Le générateur `python -m src.tools.guard28` imprime le code autonome.
+`python -m src.tools.trial28` compare le témoin et la variante anti-armure au niveau 97.
+La recherche s’arrête à 18 % pour viser moins de 28 % avec les actions en cours.
+Les contrôles ne peuvent pas interrompre un appel natif déjà lancé.
+La boucle Potager compare le code au fichier à budget réduit et s'arrête dès
+qu'un pic journalisé atteint 28 %. Voir [architecture](ARCHITECTURE.md) et [équipement](OPTIMAL_BUILD.md).
 
 ## Relancer hors ligne
 

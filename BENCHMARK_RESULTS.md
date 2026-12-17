@@ -1,5 +1,15 @@
 # Duels locaux
 
+## Niveau 97 — seuil de recherche 18 %, limite visée 28 %
+
+Graine 970028, 18 profils physiques et 4 profils magie, même IA adverse
+de substitution. 10 victoires et 12 défaites par variante. Anti-armure
+transforme une défaite en victoire mais perd une carte gagnée par le témoin.
+Pics journalisés de TAGADA : 6,789 % (témoin), 6,792 % (anti-armure).
+Le témoin réutilise le parcours des cases pour les tentatives d'une même
+décision et interrompt les boucles coûteuses. Aucune supériorité statistique
+en Potager ne découle de cet échantillon.
+
 ## Niveau 96 — usure contre 19 profils, trois graines
 
 [Résultats appariés](benchmarks/attrition96.csv). Le témoin 0e4c7574 a été

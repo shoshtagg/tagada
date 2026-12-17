@@ -1,5 +1,11 @@
 # Tests privés Leek Wars
 
+Niveau 97, graine 970028, six Experts dans l'ordre ci-dessous, aucune erreur.
+Code équipé et relu : TAGADA_28_c32e4152, 6/6, pics en pourcentage :
+3,93626 ; 4,29494 ; 4,18806 ; 4,11124 ; 4,09774 ; 4,26996.
+Variante anti-armure f5376fad non équipée : 6/6, pic 4,30242 %.
+Essais privés sur une seule graine, sans effet sur le talent.
+
 Duel officiel contre /expert au niveau 94, 64 tours maximum. Les résultats suivent l’ordre Domingo, Betalpha, Tisma, Guj, Hachess et Rex.
 
 |IA et équipement|Graine|Résultats|Victoires|
