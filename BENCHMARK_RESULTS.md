@@ -1,5 +1,15 @@
 # Duels locaux
 
+## Niveau 96 — usure contre 19 profils, trois graines
+
+[Résultats appariés](benchmarks/attrition96.csv). Le témoin 0e4c7574 a été
+rejoué dans chaque série : 228 simulations, pas 228 situations indépendantes.
+Témoin 26/57, bulbe 27/57 (+3, −2), anti-armure 29/57 (+3, −0).
+Aucun nul, avertissement ou erreur observé ; pic global 37,09 %.
+Les trois versions perdent les trois cartes du premier profil (niveau 99).
+Programme adverse de substitution. Seuil de 240 paires par variante non atteint :
+pas de promotion ni de nouveau combat officiel.
+
 Moteur officiel déjà disponible localement, dépôt à f74b3a1cbe254d5f2b745bd86c8034f4341e477e. JAR exécuté de SHA-256 `5d0902bdb27a25bd678735cfd9cdd50e8dd6bf2a28dfa5ffdf722d8ebf10737a`. Java 25 et BatchMain. Les profils viennent de rapports réels, épurés des identifiants. Chaque adversaire du tableau joue avec TAGADA initiale, y compris les profils spécialisés. Les IA adverses du Potager ne sont pas connues.
 
 |Étape|Graines incluses|Duels|Résultat par candidat|
