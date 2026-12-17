@@ -29,8 +29,9 @@ def build(mode):
             "class Field {\n" + (ROOT / "challengers/Matchup").read_text(),
         )
         code = code.replace(
-            "Field.survey()\n\t\t\tif (round == 0)",
-            "Field.survey()\n            Field.classify()\n            if (round == 0)",
+            "Field.survey()",
+            "Field.survey()\n            Field.classify()",
+            1,
         )
         code = code.replace("if (race) {", "if (race && Field.evasive) {")
         code = code.replace(

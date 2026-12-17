@@ -19,6 +19,8 @@ class Brain {
 
 	static integer ROUNDS = 24       // hard stop; the op ceiling is the real guard
 	static integer TRIES = 40        // alternatives per round; unreachable shots must not end the turn
+	// L'invocation reste un repli, jamais une priorité avant le premier tir.
+	static boolean FEATURE_LATE_OPENING_SUMMON = true
 
 	static void play() {
 		Board.init()
@@ -37,7 +39,6 @@ class Brain {
 			// the firing step runs long before repositioning does.
 			Field.gauge()
 			Field.survey()
-			if (round == 0) Bulbs.maybe()
 
 			Array<Shot> shots = Plan.generate()
 			if (count(shots) == 0) break
@@ -51,6 +52,9 @@ class Brain {
 					acted = true
 					break
 				}
+			}
+			if (round == 0 && Brain.FEATURE_LATE_OPENING_SUMMON && !acted) {
+				Bulbs.maybe()
 			}
 			if (!acted) break
 		}

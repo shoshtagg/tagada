@@ -16,3 +16,12 @@
 
 - Ajout des scénarios pressure et dispel, des essais de capital et du contrôle des observations appariées. La boucle s’arrête lorsque le capital change et accepte une réserve existante.
 - Les 1 460 duels d’ouverture et les 805 duels de niveau 95 sont séparés des premiers tests de déplacement. Contrôle Expert sur une deuxième graine avec la version déployée.
+# 2026-12-17 — ouverture sous pression
+
+- Ajout de `FEATURE_OPENING_PRESSURE` : les armes sont favorisées au premier
+  tour quand une cible est atteignable.
+- Ajout de `FEATURE_LATE_OPENING_SUMMON` : le bulbe ne précède plus le premier
+  tir ; il reste un repli si aucune action utile n'a pu être jouée.
+- Synchronisation des générateurs de variantes et validation Leek Wars : IA
+  distante valide, 2 177 lignes.
+

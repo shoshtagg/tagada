@@ -30,6 +30,9 @@ class Shot {
 class Plan {
 	// Flip on to see every action the AI weighs and plays.
 	static boolean TRACE = false
+	// Au premier tour, contester l'initiative par un tir si c'est possible.
+	static boolean FEATURE_OPENING_PRESSURE = true
+	static real OPENING_GUN_BONUS = 4.0
 
 	/*
 	 * Every item crossed with every entity on the board — including ourselves
@@ -59,7 +62,13 @@ class Plan {
 				// and the sim prices it no differently from a chip that happens
 				// to roll the same number — so shots that move the fight get
 				// the tie-break they earn.
-				if (spec.isGun) score = score * 2.0
+				if (spec.isGun) {
+					score = score * 2.0
+					integer turn = getTurn() ?? 0
+					if (Plan.FEATURE_OPENING_PRESSURE && turn <= 1) {
+						score = score * Plan.OPENING_GUN_BONUS
+					}
+				}
 				// Desperation pricing: when what can land on us this turn is a
 				// real slice of what we have left, keeping us standing beats
 				// any damage we could deal — the fight is already lost if the

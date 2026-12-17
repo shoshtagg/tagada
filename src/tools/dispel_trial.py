@@ -53,8 +53,8 @@ def variant(mode):
         )
     if mode in ("finish", "both"):
         code = code.replace(
-            "if (round == 0) Bulbs.maybe()",
-            "if (round == 0 && State.life > State.maxLife * 0.35) Bulbs.maybe()",
+            "if (round == 0 && Brain.FEATURE_LATE_OPENING_SUMMON && !acted) {",
+            "if (round == 0 && Brain.FEATURE_LATE_OPENING_SUMMON && !acted && State.life > State.maxLife * 0.35) {",
         )
     return code
 

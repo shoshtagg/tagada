@@ -31,3 +31,10 @@
 |Capital et équipement au niveau 95|Meilleur résultat 17/40, identique à la référence|Conserver les cinq points|
 |Réaction à Libération|44/60 contre 35/60 sur un profil|Rejet après transfert, 24/60 contre 31/60|
 |Experts au niveau 95|6/6 sur 951701|Conserver le Champion|
+# 2026-12-17
+
+- Correction d'ouverture validée hors ligne : 346 victoires contre 197 pour
+  la base, 20 profils améliorés contre 1 en recul, aucune erreur.
+- Validation officielle : 1 victoire puis 1 défaite ; arrêt automatique
+  conservé après le résultat négatif.
+

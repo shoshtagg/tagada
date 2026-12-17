@@ -1,5 +1,14 @@
 # Analyse des défaites
 
+## Duel officiel 56002901 — après la correction d'ouverture
+
+Le niveau 99 VanDamm avait 1 054 PV, 480 force et 110 résistance. Le poireau
+a conservé l'initiative et n'a pas subi le premier impact, mais a perdu après
+1 280 dégâts infligés. Le pic d'opérations était de 3,85 % et aucune erreur
+n'a été signalée. Le défaut restant est donc la course d'usure contre un gros
+frappeur résistant, pas l'ouverture ni le budget. Ne pas relancer ce profil
+avant un test local dédié à la survie après le premier échange.
+
 Sur 507 résultats historiques, 503 rapports récupérés. Quatre refus HTTP 409 liés à des trophées secrets ont été respectés. Pour le Potager, 175 défaites, 296 victoires et 2 nuls sont analysables. Une entité neutre de carte est exclue du calcul des deux protagonistes.
 
 |Signal|Défaites sur 175|Victoires sur 296|

@@ -9,10 +9,10 @@ from src.tools.ultimate import ROOT
 
 def test_server_artifacts():
     for mode, digest in [
-        ("base", "c807e37f"),
-        ("six", "85a1b143"),
-        ("both", "ce98e366"),
-        ("select", "cdc72318"),
+            ("base", "bd275775"),
+            ("six", "b62145a8"),
+            ("both", "39a2c620"),
+            ("select", "0e4c7574"),
     ]:
         assert hashlib.sha256(build(mode).encode()).hexdigest().startswith(digest)
 
@@ -95,7 +95,7 @@ def test_replay_preserves_effective_stats_without_names():
 def test_scoped_opening_and_server_candidate():
     from src.tools.opening import opening
 
-    assert hashlib.sha256(opening("combo").encode()).hexdigest().startswith("e8cae53c")
+    assert hashlib.sha256(opening("combo").encode()).hexdigest().startswith("023d1190")
     assert "(outpaced ? 3 : 4)" in opening("counter")
     assert "Brain.protect()" in opening("tempo")
     assert "Brain.protect()" not in opening("select")

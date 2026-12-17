@@ -38,3 +38,13 @@ Au niveau 95, victoire contre un niveau 96 (461 PV récupérés par l’adversai
 |Total de la version|9|4|0|5|
 
 Série active 0. Niveau 95, talent 576, 8 combats en réserve à la dernière lecture. Ces résultats ne sont pas un échantillon suffisant pour prédire la prochaine série.
+# Session officielle du 17 décembre 2026
+
+- IA déployée : `TAGADA_ULTIMATE_cdc72318`.
+- Deux combats après correction : 1 victoire contre un niveau 97, puis 1
+  défaite contre un niveau 99 ; la boucle s'est arrêtée à la première défaite.
+- Victoire : 803 dégâts, aucun premier impact subi, pic d'opérations 4,49 %.
+- Défaite : 1 280 dégâts infligés, aucun premier impact subi, pic d'opérations
+  3,85 %, aucune erreur d'exécution.
+- État après session : talent 576, niveau 96, 23 combats disponibles.
+

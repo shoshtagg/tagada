@@ -36,8 +36,8 @@ def opening(name):
                 .replace("> 3)", "> 12)")
             )
         return code.replace("class Brain {", "class Brain {\n" + hook).replace(
-            "if (round == 0) Bulbs.maybe()",
-            "if (round == 0 && Brain.protect()) continue\n            if (round == 0) Bulbs.maybe()",
+            "if (round == 0 && Brain.FEATURE_LATE_OPENING_SUMMON && !acted) {",
+            "if (round == 0 && Brain.protect()) continue\n            if (round == 0 && Brain.FEATURE_LATE_OPENING_SUMMON && !acted) {",
         )
     if name == "select":
         return code
@@ -70,8 +70,8 @@ def opening(name):
     elif name != "brace":
         raise ValueError(name)
     return code.replace("class Brain {", "class Brain {\n" + hook).replace(
-        "if (round == 0) Bulbs.maybe()",
-        "if (round == 0 && Brain.brace()) continue\n            if (round == 0) Bulbs.maybe()",
+        "if (round == 0 && Brain.FEATURE_LATE_OPENING_SUMMON && !acted) {",
+        "if (round == 0 && Brain.brace()) continue\n            if (round == 0 && Brain.FEATURE_LATE_OPENING_SUMMON && !acted) {",
     )
 
 
