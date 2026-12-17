@@ -1,0 +1,13 @@
+    static boolean FEATURE_ATTRITION = true
+
+    // Investir dans les soins du bulbe à distance, jamais au prix d'un tir.
+    static boolean prepareBulb() {
+        if (!Brain.FEATURE_ATTRITION || State.tp < 10) return false
+        integer span = State.mp + Kit.reachOf(State.me)
+        boolean durable = false
+        for (Ent foe in State.foes) {
+            if (Board.dist(State.cell, foe.cell) <= span) return false
+            if (!foe.summoned && foe.res >= 100 && foe.str >= 200 && foe.str > foe.mag) durable = true
+        }
+        return durable
+    }

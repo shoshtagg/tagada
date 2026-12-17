@@ -1,0 +1,10 @@
+Shot option = new Shot(spec, at, score, cost)
+                // Sous armure, comparer les pertes de PV après réduction par PT.
+                // Garder le score de survie et les bonus de KO du simulateur.
+                Ent? target = State.at[at]
+                if (Plan.FEATURE_PIERCE && target != null && target.hostile && !target.summoned
+                    && target.res >= 100 && target.absShield >= 50 && !Field.evasive) {
+                    real damage = -d.get(target.id, Sim.S_LIFE)
+                    if (damage > 0 && !spec.isGun) option.rate = score * 2.0 / max(1, cost)
+                }
+                push(shots, option)

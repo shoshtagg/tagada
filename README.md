@@ -4,6 +4,18 @@ IA de duel LeekScript 4. Le point d’entrée autonome est [TAGADA_ULTIMATE.leek
 
 ## Relancer hors ligne
 
+Essais niveau 96 contre 19 profils physiques résistants, à équipement constant :
+
+```bash
+python -m src.tools.attrition 1851196114 3 attrition
+python -m src.tools.attrition 1851196114 3 pierce
+```
+
+Le premier profil reprend les statistiques du duel étudié, pas le code privé.
+Chaque essai compare à `select` et garde le Champion intact. Utiliser une nouvelle
+graine de départ pour les séries suivantes. Le mode historique `ultimate final`
+change aussi l'équipement : il ne valide pas à lui seul un changement de code.
+
 Depuis la racine, utiliser Python 3.14, requests, python-dotenv, numpy, pytest, Java 25 et le moteur officiel. Le script `scripts/setup_generator.sh` prépare le moteur. Pour reproduire cette campagne, vérifier sa révision et le SHA-256 du JAR dans [les résultats](BENCHMARK_RESULTS.md).
 
 ```bash

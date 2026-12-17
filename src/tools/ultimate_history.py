@@ -11,7 +11,7 @@ def measures(data, owner):
         return None
     me, foe = sorted(players, key=lambda x: x["farmer"] != owner)
     mine, other = me["id"], foe["id"]
-    direct = poison = heals = errors = 0
+    direct = poison = heals = errors = dealt = 0
     first = None
     for event in data["actions"]:
         if len(event) < 2:
@@ -24,6 +24,8 @@ def measures(data, owner):
         if kind in (101, 109, 110, 111) and target in (mine, other) and event[2] > 0:
             if first is None:
                 first = target
+            if target == other and kind == 101:
+                dealt += event[2]
             if target == mine:
                 if kind == 110:
                     poison += event[2]
@@ -33,6 +35,8 @@ def measures(data, owner):
         first_hit_taken=first == mine,
         poison=poison,
         damage=direct,
+        received_non_poison=direct,
+        enemy_direct_damage_taken=dealt,
         high_healing=heals >= 200,
         heals=heals,
         errors=errors,

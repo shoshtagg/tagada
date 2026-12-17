@@ -33,8 +33,9 @@
 |Experts au niveau 95|6/6 sur 951701|Conserver le Champion|
 # 2026-12-17
 
-- Correction d'ouverture validée hors ligne : 346 victoires contre 197 pour
-  la base, 20 profils améliorés contre 1 en recul, aucune erreur.
+- Campagne historique final : 346 victoires contre 197 pour la base.
+  Elle compare aussi deux équipements et utilise release(), pas build("select").
+  Elle ne valide donc pas le gain de l'ouverture installée.
 - Validation officielle : 1 victoire puis 1 défaite ; arrêt automatique
   conservé après le résultat négatif.
 

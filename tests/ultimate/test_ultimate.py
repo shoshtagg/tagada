@@ -27,6 +27,28 @@ def test_duel():
     assert all(foe not in foes[:12] for foe in foes[12:])
 
 
+def test_attrition():
+    from src.tools.spacing import build
+    code = build("attrition")
+    assert code.count("Brain.prepareBulb()") == 1
+    assert code.index("Brain.prepareBulb()") < code.index("Array<Shot> shots = Plan.generate()")
+    assert "Board.dist(State.cell, foe.cell) <= span" in code
+    assert "FEATURE_ATTRITION" not in build("select")
+    pierce = build("pierce")
+    assert pierce.count("Plan.FEATURE_PIERCE") == 1
+    assert "target.absShield >= 50" in pierce
+    assert "damage > 0 && !spec.isGun" in pierce
+    assert "FEATURE_PIERCE" not in build("select")
+
+
+def test_damage_direction():
+    p = dict(type=0, level=96, life=901, frequency=165, resistance=91)
+    stats = measures(dict(leeks=[dict(p, farmer=1, id=0), dict(p, farmer=2, id=1)],
+                          actions=[[101, 1, 660], [101, 0, 1280]]), 1)
+    assert stats["received_non_poison"] == 1280
+    assert stats["enemy_direct_damage_taken"] == 660
+
+
 def test_promotion():
     rows = [
         dict(opponent=i, seed=j, variant=k, outcome=v, peak=0.2)

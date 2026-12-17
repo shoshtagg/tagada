@@ -20,6 +20,23 @@ from src.tools.ultimate import (
 
 
 def build(mode):
+    if mode == "pierce":
+        code = build("select")
+        anchor = "push(shots, new Shot(spec, at, score, cost))"
+        if code.count(anchor) != 1 or code.count("class Plan {") != 1:
+            raise ValueError("Missing or ambiguous scoring hook")
+        return code.replace(
+            "class Plan {", "class Plan {\n\tstatic boolean FEATURE_PIERCE = true"
+        ).replace(anchor, (ROOT / "challengers/Pierce").read_text().rstrip())
+    if mode == "attrition":
+        code = build("select")
+        hook = (ROOT / "challengers/Attrition").read_text()
+        anchor = "Field.classify()"
+        if code.count(anchor) != 1 or code.count("class Brain {") != 1:
+            raise ValueError("Missing or ambiguous opening hook")
+        return code.replace("class Brain {", "class Brain {\n" + hook).replace(
+            anchor, anchor + "\n            if (round == 0 && Brain.prepareBulb()) Bulbs.maybe()"
+        )
     if mode not in {"base", "six", "wait", "safe", "both", "bait", "select"}:
         raise ValueError(mode)
     if mode == "select":

@@ -2,12 +2,13 @@
 
 ## Duel officiel 56002901 — après la correction d'ouverture
 
-Le niveau 99 VanDamm avait 1 054 PV, 480 force et 110 résistance. Le poireau
-a conservé l'initiative et n'a pas subi le premier impact, mais a perdu après
-1 280 dégâts infligés. Le pic d'opérations était de 3,85 % et aucune erreur
-n'a été signalée. Le défaut restant est donc la course d'usure contre un gros
-frappeur résistant, pas l'ouverture ni le budget. Ne pas relancer ce profil
-avant un test local dédié à la survie après le premier échange.
+Le niveau 99 avait 1 054 PV, 480 force et 110 résistance. Il a joué en premier,
+mais TAGADA a porté les premiers coups au tour 3. Elle a subi 1 280 dégâts
+et en a infligé 660. Au tour 7, les deux tirs retirent 287 PV, mais la cible
+récupère immédiatement 174 PV. Le bulbe n'a jamais été invoqué. Les soins
+adverses et la différence de puissance expliquent une partie de l'écart ;
+le rapport seul ne prouve pas qu'une invocation aurait suffi.
+Pic d'opérations : 3,85 %, aucune erreur.
 
 Sur 507 résultats historiques, 503 rapports récupérés. Quatre refus HTTP 409 liés à des trophées secrets ont été respectés. Pour le Potager, 175 défaites, 296 victoires et 2 nuls sont analysables. Une entité neutre de carte est exclue du calcul des deux protagonistes.
 
